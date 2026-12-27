@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 export CGO_ENABLED=0
 mkdir -p out
 notices() { # licenses of everything inside the binary
-  echo "rssh includes the following software."
-  GOOS=$1 go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/rssh | sort -u | while IFS='|' read -r name dir; do
+  echo "sshdrop includes the following software."
+  GOOS=$1 go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/sshdrop | sort -u | while IFS='|' read -r name dir; do
     printf '\n==== %s ====\n' "$name"; cat "$dir"/LICENSE*
   done
   printf '\n==== Go ====\n'; cat "$(go env GOROOT)/LICENSE"
@@ -16,12 +16,12 @@ notices() { # licenses of everything inside the binary
   fi
 }
 for t in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-  os=${t%/*} arch=${t#*/} name=rssh-$os-$arch
+  os=${t%/*} arch=${t#*/} name=sshdrop-$os-$arch
   mkdir -p "out/$name"
-  exe=rssh; [ "$os" = windows ] && exe=rssh.exe
-  GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "out/$name/$exe" ./cmd/rssh
+  exe=sshdrop; [ "$os" = windows ] && exe=sshdrop.exe
+  GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "out/$name/$exe" ./cmd/sshdrop
   notices "$os" > "out/$name/THIRD-PARTY-NOTICES.txt"
-  cp README.md "out/$name/"
+  cp README.md README.ko.md LICENSE "out/$name/"
   if [ "$os" = windows ]; then
     sh scripts/conpty.sh "out/$name"
     cp scripts/install.ps1 "out/$name/"

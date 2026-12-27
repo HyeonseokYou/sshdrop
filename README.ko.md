@@ -1,0 +1,85 @@
+# sshdrop
+
+[English](README.md)
+
+`ssh`처럼 접속하고, `Ctrl+Alt+V`로 화면 캡처나 파일을 그 서버에 보내는 도구입니다. 전송이 끝나면 서버의 파일 경로가 입력창에 들어가므로, 서버에서 실행 중인 Claude Code나 Codex에 바로 파일을 보여줄 수 있습니다.
+
+```
+sshdrop -p 2222 user@host
+```
+
+| 키 | 동작 |
+|---|---|
+| `Ctrl+Alt+V` | 클립보드의 파일이나 이미지를 전송하고 경로 입력 |
+| `Ctrl+Alt+I` | 전송 중에 다른 글자를 입력했을 때, 보류된 경로 넣기 |
+| `Ctrl+Alt+X` | 전송 취소 |
+
+옵션은 `ssh`와 같습니다. 진행 상황과 실패 이유는 탭 제목에 나오고, Enter는 자동으로 누르지 않습니다.
+
+## 상태
+
+초기 버전입니다. Windows 10 x64와 Windows Terminal에서 실제 서버로 사용 중입니다. Linux는 WSL에서 자동 시험만 통과했고 데스크톱에서는 써보지 않았습니다. **macOS는 빌드만 확인했습니다.**
+
+## 설치
+
+[Releases](https://github.com/HyeonseokYou/sshdrop/releases)에서 OS에 맞는 파일을 받아 압축을 풉니다. 서명되지 않은 프로그램이라 경고가 나올 수 있습니다.
+
+**Windows (x64)**: 압축을 푼 폴더에서 실행한 뒤 새 터미널을 엽니다. 관리자 권한은 필요 없습니다.
+
+```
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+**Ubuntu / macOS**: 압축을 푼 폴더에서 실행합니다.
+
+```
+./install.sh
+```
+
+macOS 터미널에서는 Option 키를 Meta(Esc+)로 쓰도록 설정해야 단축키가 인식될 수 있습니다.
+
+## SSH 키 등록 (서버마다 한 번)
+
+접속은 비밀번호로도 되지만, **파일 전송에는 키가 필요합니다.** 전송은 뒤에서 별도 연결을 여는데 그때는 비밀번호를 입력할 곳이 없기 때문입니다.
+
+키가 없으면 먼저 만듭니다: `ssh-keygen -t ed25519`
+
+Windows (cmd):
+
+```
+type %USERPROFILE%\.ssh\id_ed25519.pub | ssh user@host "umask 077; mkdir -p ~/.ssh; (echo; cat) >> ~/.ssh/authorized_keys"
+```
+
+Ubuntu / macOS: `ssh-copy-id user@host`
+
+확인: `ssh -o BatchMode=yes user@host "echo OK"` 가 아무것도 묻지 않고 `OK`를 출력하면 됩니다. 키에 암호를 걸었다면 `ssh-add`로 ssh-agent에 등록해 두어야 합니다.
+
+## 파일이 저장되는 곳
+
+접속한 서버의 `~/.sshdrop/inbox/r-<날짜>-<시각>-<임의값>/`에 저장됩니다.
+
+- 7일이 지난 것은 **다음 전송 때** 자동으로 지워집니다. 오래 쓸 파일은 다른 폴더로 복사하세요.
+- 사용량 확인: `du -sh ~/.sshdrop/inbox`
+- 직접 비우기: `rm -rf ~/.sshdrop/inbox/r-*`
+- 폴더는 보낼 수 없습니다. 파일 이름의 공백과 특수문자는 `_`로 바뀝니다.
+- 같은 서버 계정을 여러 명이 쓰면 서로의 파일을 볼 수 있습니다.
+- 접속한 뒤 다시 다른 서버로 `ssh`한 경우에도 파일은 **처음 접속한 서버**로 갑니다.
+
+문제 확인용 기록은 임시 폴더의 `sshdrop.log`에 남습니다. 접속 대상은 들어가지만 입력 내용, 화면, 파일 이름은 남기지 않습니다.
+
+## 개발
+
+```
+go test ./cmd/sshdrop        # 단위 시험
+bash scripts/package.sh   # 모든 OS용 배포 파일을 out/에 생성
+```
+
+Windows에서는 `sshdrop.exe` 옆에 `conpty.dll`과 `OpenConsole.exe`가 있어야 합니다(`sh scripts/conpty.sh <폴더>`). Windows 10에 내장된 ConPTY는 일부 키와 마우스 신호를 버리기 때문입니다.
+
+- 기본 ssh와 비교: `relaytest <ssh> <sshdrop>`
+- 전송 전체 시험: `go build -tags testclip`으로 만든 sshdrop로 `relaytest attach <sshdrop> <빈 폴더>`
+- 새 버전 배포: `package.sh` 실행 후 `gh release create v0.1.1 out/*.zip out/*.tar.gz out/SHA256SUMS`
+
+## 라이선스
+
+[MIT](LICENSE). 포함된 외부 구성요소의 라이선스는 배포 파일의 `THIRD-PARTY-NOTICES.txt`에 있습니다.

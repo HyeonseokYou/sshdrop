@@ -1,42 +1,48 @@
-# rssh
+# sshdrop
 
-`ssh`처럼 접속하고, `Ctrl+Alt+V`로 화면 캡처나 파일을 그 서버에 보내는 도구입니다. 전송이 끝나면 서버의 파일 경로가 입력창에 들어가므로, 서버에서 실행 중인 Claude Code나 Codex에 바로 파일을 보여줄 수 있습니다.
+[한국어](README.ko.md)
+
+Connect the way you do with `ssh`, then press `Ctrl+Alt+V` to send a screenshot or files from your clipboard to that server. When the upload finishes, the file's path on the server is typed at your prompt, ready for Claude Code, Codex or any other tool running there.
 
 ```
-rssh -p 2222 user@host
+sshdrop -p 2222 user@host
 ```
 
-| 키 | 동작 |
+| Key | Action |
 |---|---|
-| `Ctrl+Alt+V` | 클립보드의 파일이나 이미지를 전송하고 경로 입력 |
-| `Ctrl+Alt+I` | 전송 중에 다른 글자를 입력했을 때, 보류된 경로 넣기 |
-| `Ctrl+Alt+X` | 전송 취소 |
+| `Ctrl+Alt+V` | Send the files or image on the clipboard and type their path |
+| `Ctrl+Alt+I` | Type the path later, if you were typing while the upload ran |
+| `Ctrl+Alt+X` | Cancel the upload |
 
-옵션은 `ssh`와 같습니다. 진행 상황과 실패 이유는 탭 제목에 나오고, Enter는 자동으로 누르지 않습니다.
+It takes the same options as `ssh` and runs your system's OpenSSH, so your keys and `~/.ssh/config` keep working. Each window sends only to the server it is connected to. Progress and errors appear in the tab title. It never presses Enter for you.
 
-## 설치
+## Status
 
-Releases에서 OS에 맞는 파일을 받아 압축을 풉니다. 비공개 저장소라면 GitHub에 로그인해야 보입니다.
+Early version. Windows 10 x64 with Windows Terminal is used against real servers. Linux passes the automated tests under WSL, but has not been tried on a desktop. **macOS builds but has not been run yet.** Status messages are in Korean for now.
 
-**Windows (x64)**: 압축을 푼 폴더에서 실행한 뒤 새 터미널을 엽니다. 관리자 권한은 필요 없습니다.
+## Install
+
+Download the archive for your system from [Releases](https://github.com/HyeonseokYou/sshdrop/releases) and unpack it. The programs are not code-signed, so your system may show a warning. `SHA256SUMS` lists the checksums.
+
+Windows (x64), then open a new terminal:
 
 ```
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-**Ubuntu / macOS**: 압축을 푼 폴더에서 실행합니다.
+Linux and macOS:
 
 ```
 ./install.sh
 ```
 
-macOS 터미널에서는 Option 키를 Meta(Esc+)로 쓰도록 설정해야 단축키가 인식될 수 있습니다.
+On Linux and macOS your terminal may need Option or Alt set to act as Meta (Esc+).
 
-## SSH 키 등록 (서버마다 한 번)
+## Set up an SSH key, once per server
 
-접속은 비밀번호로도 되지만, **파일 전송에는 키가 필요합니다.** 전송은 뒤에서 별도 연결을 여는데 그때는 비밀번호를 입력할 곳이 없기 때문입니다.
+Logging in with a password works, but **sending files needs a key**. Uploads use a second connection in the background, which has nowhere to ask for a password.
 
-키가 없으면 먼저 만듭니다: `ssh-keygen -t ed25519`
+Create a key if you have none: `ssh-keygen -t ed25519`
 
 Windows (cmd):
 
@@ -44,32 +50,36 @@ Windows (cmd):
 type %USERPROFILE%\.ssh\id_ed25519.pub | ssh user@host "umask 077; mkdir -p ~/.ssh; (echo; cat) >> ~/.ssh/authorized_keys"
 ```
 
-Ubuntu / macOS: `ssh-copy-id user@host`
+Linux and macOS: `ssh-copy-id user@host`
 
-확인: `ssh -o BatchMode=yes user@host "echo OK"` 가 아무것도 묻지 않고 `OK`를 출력하면 됩니다. 키에 암호를 걸었다면 `ssh-add`로 ssh-agent에 등록해 두어야 합니다.
+Check it: `ssh -o BatchMode=yes user@host "echo OK"` must print `OK` without asking anything. If your key has a passphrase, load it into ssh-agent with `ssh-add`.
 
-## 파일이 저장되는 곳
+## Where files go
 
-접속한 서버의 `~/.rssh/inbox/r-<날짜>-<시각>-<임의값>/`에 저장됩니다.
+Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>-<random>/`. Only your account can read it.
 
-- 7일이 지난 것은 **다음 전송 때** 자동으로 지워집니다. 오래 쓸 파일은 다른 폴더로 복사하세요.
-- 사용량 확인: `du -sh ~/.rssh/inbox`
-- 직접 비우기: `rm -rf ~/.rssh/inbox/r-*`
-- 폴더는 보낼 수 없습니다. 파일 이름의 공백과 특수문자는 `_`로 바뀝니다.
-- 같은 서버 계정을 여러 명이 쓰면 서로의 파일을 볼 수 있습니다.
-- 접속한 뒤 다시 다른 서버로 `ssh`한 경우에도 파일은 **처음 접속한 서버**로 갑니다.
+- Uploads older than 7 days are deleted the next time you send something. Copy anything you want to keep.
+- See the space used: `du -sh ~/.sshdrop/inbox`
+- Empty it: `rm -rf ~/.sshdrop/inbox/r-*`
+- Folders cannot be sent. Spaces and special characters in file names become `_`.
+- If you `ssh` onward from the server, files still go to the **first** server.
 
-문제 확인용 기록은 임시 폴더의 `rssh.log`에 남습니다. 접속 대상은 들어가지만 입력 내용, 화면, 파일 이름은 남기지 않습니다.
+The server needs `sh`, `tar`, `find` and `sha256sum` or `shasum`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
 
-## 개발
+A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see.
+
+## Development
 
 ```
-go test ./cmd/rssh        # 단위 시험
-bash scripts/package.sh   # 모든 OS용 배포 파일을 out/에 생성
+go test ./cmd/sshdrop
+bash scripts/package.sh   # archives for every OS, in out/
 ```
 
-Windows에서는 `rssh.exe` 옆에 `conpty.dll`과 `OpenConsole.exe`가 있어야 합니다(`sh scripts/conpty.sh <폴더>`). Windows 10에 내장된 ConPTY는 일부 키와 마우스 신호를 버리기 때문입니다.
+On Windows, `conpty.dll` and `OpenConsole.exe` must sit next to `sshdrop.exe` (`sh scripts/conpty.sh <folder>`). The ConPTY built into Windows 10 drops some keys and mouse input.
 
-- 기본 ssh와 비교: `relaytest <ssh> <rssh>`
-- 전송 전체 시험: `go build -tags testclip`으로 만든 rssh로 `relaytest attach <rssh> <빈 폴더>`
-- 새 버전 배포: `package.sh` 실행 후 `gh release create v0.1.1 out/*.zip out/*.tar.gz out/SHA256SUMS`
+- Compare with plain ssh: `relaytest <ssh> <sshdrop>`
+- Test whole transfers: build with `go build -tags testclip`, then `relaytest attach <sshdrop> <empty folder>`
+
+## License
+
+[MIT](LICENSE). Release archives include the licenses of bundled software in `THIRD-PARTY-NOTICES.txt`.

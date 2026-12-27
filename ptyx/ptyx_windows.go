@@ -25,7 +25,7 @@ type PTY struct {
 // loadConPTY uses Microsoft's redistributable conpty.dll next to the program.
 // The ConPTY built into Windows 10 drops kitty keys, mouse and paste markers.
 func loadConPTY() (*windows.DLL, string, error) {
-	if os.Getenv("RSSH_CONPTY") == "inbox" {
+	if os.Getenv("SSHDROP_CONPTY") == "inbox" {
 		d, err := windows.LoadDLL("kernel32.dll")
 		return d, "inbox", err
 	}

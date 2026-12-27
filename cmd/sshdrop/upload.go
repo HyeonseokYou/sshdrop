@@ -133,13 +133,13 @@ func splitArgs(args []string) (opts []string, dest string) {
 
 // The server unpacks into a hidden folder, verifies every checksum, and only
 // then renames it. A cut connection leaves nothing behind. No single quotes.
-const script = `umask 077; set -e; b="${HOME:?}/.rssh/inbox"; mkdir -p "$b"
+const script = `umask 077; set -e; b="${HOME:?}/.sshdrop/inbox"; mkdir -p "$b"
 find "$b" -mindepth 1 -maxdepth 1 -type d \( -name "r-*" -o -name ".tmp-*" \) -mtime +6 -exec rm -rf {} + || :
 t=$(mktemp -d "$b/.tmp-XXXXXX"); trap "rm -rf \"$t\"" EXIT; trap "exit 1" HUP INT TERM
 cd "$t"; tar -xf -
 if command -v sha256sum >/dev/null; then sha256sum -c --quiet SHA256SUMS >&2; else shasum -a 256 -c SHA256SUMS >&2; fi
 rm -f SHA256SUMS; cd "$b"
-mv "$t" "$b/ID"; trap - EXIT; echo "RSSH-OK $b/ID"`
+mv "$t" "$b/ID"; trap - EXIT; echo "SSHDROP-OK $b/ID"`
 
 // upload streams files over a separate, non-interactive ssh connection and
 // returns their absolute paths on the server.
@@ -177,7 +177,7 @@ func upload(ctx context.Context, ssh string, args []string, files []source, prog
 		return nil, explain(stderr.String(), errors.Join(waitErr, sendErr))
 	}
 	for _, line := range strings.Split(stdout.String(), "\n") {
-		dir, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "RSSH-OK ")
+		dir, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "SSHDROP-OK ")
 		if !ok || !strings.HasPrefix(dir, "/") || strings.ContainsFunc(dir, unicode.IsControl) {
 			continue
 		}

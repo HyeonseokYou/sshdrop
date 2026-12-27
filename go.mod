@@ -1,4 +1,4 @@
-module rssh
+module github.com/HyeonseokYou/sshdrop
 
 go 1.27.5
 

@@ -1,4 +1,4 @@
-// rssh runs ssh in a pseudo terminal and adds one thing: Ctrl+Alt+V sends the
+// sshdrop runs ssh in a pseudo terminal and adds one thing: Ctrl+Alt+V sends the
 // files or image on the clipboard to the same server and types their path.
 package main
 
@@ -13,20 +13,20 @@ import (
 
 	"golang.org/x/term"
 
-	"rssh/ptyx"
+	"github.com/HyeonseokYou/sshdrop/ptyx"
 )
 
 func main() { os.Exit(run()) }
 
-func fail(a ...any) int { fmt.Fprintln(os.Stderr, append([]any{"rssh:"}, a...)...); return 1 }
+func fail(a ...any) int { fmt.Fprintln(os.Stderr, append([]any{"sshdrop:"}, a...)...); return 1 }
 
 func run() int {
 	if len(os.Args) > 1 && os.Args[1] == "--inbox" { // tests: force the old ConPTY
-		os.Setenv("RSSH_CONPTY", "inbox")
+		os.Setenv("SSHDROP_CONPTY", "inbox")
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 	}
 	if len(os.Args) < 2 {
-		return fail("usage: rssh takes the same arguments as ssh, e.g. rssh -p 2222 user@host")
+		return fail("usage: sshdrop takes the same arguments as ssh, e.g. sshdrop -p 2222 user@host")
 	}
 	ssh, err := sshPath()
 	if err != nil {
@@ -36,7 +36,7 @@ func run() int {
 	_, name := splitArgs(os.Args[1:])
 
 	// The log records events only, never typed text, output or file names.
-	logPath := filepath.Join(os.TempDir(), "rssh.log")
+	logPath := filepath.Join(os.TempDir(), "sshdrop.log")
 	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		defer f.Close()
 		log.SetOutput(f)

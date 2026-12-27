@@ -1,5 +1,5 @@
 // Starts a loopback SSH server and compares what it receives through plain ssh
-// with what it receives through rssh. Usage: relaytest <ssh> <rssh>
+// with what it receives through sshdrop. Usage: relaytest <ssh> <sshdrop>
 package main
 
 import (
@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"rssh/ptyx"
+	"github.com/HyeonseokYou/sshdrop/ptyx"
 )
 
 type rec struct {
@@ -233,15 +233,15 @@ var latMu sync.Mutex
 var lat = map[string][]int64{}
 
 func main() {
-	if len(os.Args) == 4 && os.Args[1] == "attach" { // relaytest attach <rssh built with -tags testclip> <empty dir>
+	if len(os.Args) == 4 && os.Args[1] == "attach" { // relaytest attach <sshdrop built with -tags testclip> <empty dir>
 		if !attachTests(os.Args[2], os.Args[3]) {
 			os.Exit(1)
 		}
 		return
 	}
-	sshBin, rssh := os.Args[1], os.Args[2]
-	names := []string{"plain ssh", "rssh bundled", "rssh inbox"}
-	argvs := [][]string{{sshBin}, {rssh}, {rssh, "--inbox"}}
+	sshBin, sshdrop := os.Args[1], os.Args[2]
+	names := []string{"plain ssh", "sshdrop bundled", "sshdrop inbox"}
+	argvs := [][]string{{sshBin}, {sshdrop}, {sshdrop, "--inbox"}}
 	got := make([]map[string]string, 3)
 	var wg sync.WaitGroup
 	for i := range names {

@@ -116,7 +116,7 @@ func (a *attach) show(msg string, d time.Duration, state, pct int) {
 		}
 		return r
 	}, msg)
-	a.title = fmt.Sprintf("\x1b]0;[rssh] %s: %s\x07", a.name, msg)
+	a.title = fmt.Sprintf("\x1b]0;[sshdrop] %s: %s\x07", a.name, msg)
 	if runtime.GOOS == "windows" { // elsewhere OSC 9 can pop up a notification
 		a.title += fmt.Sprintf("\x1b]9;4;%d;%d\x07", state, pct)
 	}

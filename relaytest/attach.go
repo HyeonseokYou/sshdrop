@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"rssh/ptyx"
+	"github.com/HyeonseokYou/sshdrop/ptyx"
 )
 
 // host is a loopback SSH server that runs transfer commands with a real sh.
@@ -143,13 +143,13 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 	ch.Close()
 }
 
-func open(h *host, rssh string, files []string) *pane {
+func open(h *host, sshdrop string, files []string) *pane {
 	pn := &pane{h: h, up: make(chan struct{})}
 	go h.serve(pn)
-	argv := []string{rssh, "-F", "none", "-p", fmt.Sprint(h.l.Addr().(*net.TCPAddr).Port), "-o", "StrictHostKeyChecking=no",
+	argv := []string{sshdrop, "-F", "none", "-p", fmt.Sprint(h.l.Addr().(*net.TCPAddr).Port), "-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=" + os.DevNull, "-o", "GlobalKnownHostsFile=" + os.DevNull, "-o", "LogLevel=ERROR", "tester@127.0.0.1"}
 	envMu.Lock()
-	os.Setenv("RSSH_TEST_FILES", strings.Join(files, "|"))
+	os.Setenv("SSHDROP_TEST_FILES", strings.Join(files, "|"))
 	p, err := ptyx.Start(argv, 100, 30)
 	envMu.Unlock()
 	if err != nil {
@@ -200,7 +200,7 @@ const hotV, hotI, hotX = "\x1b[118;7u", "\x1b\x09", "\x1b\x18"
 
 // finished lists completed transfer folders, partial the unfinished ones.
 func (h *host) list(prefix string) []string {
-	m, _ := filepath.Glob(filepath.Join(h.home, ".rssh", "inbox", prefix+"*"))
+	m, _ := filepath.Glob(filepath.Join(h.home, ".sshdrop", "inbox", prefix+"*"))
 	return m
 }
 
@@ -212,7 +212,7 @@ func sum(path string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
-func attachTests(rssh, root string) bool {
+func attachTests(sshdrop, root string) bool {
 	mk := func(name string, size int) string {
 		b := make([]byte, size)
 		rand.Read(b)
@@ -238,7 +238,7 @@ func attachTests(rssh, root string) bool {
 	cases := []func(){
 		func() { // three files, one key, pasted as one block, no Enter
 			h := newHost(root, "ok")
-			p := open(h, rssh, []string{pdf, big, empty})
+			p := open(h, sshdrop, []string{pdf, big, empty})
 			defer p.close()
 			p.app("\x1b[?2004h")
 			t0 := time.Now()
@@ -252,8 +252,8 @@ func attachTests(rssh, root string) bool {
 			check("contents identical on server", same, d)
 			check("no temporary folder left", len(h.list(".tmp-")) == 0, h.list(".tmp-"))
 			check("status shown in title", strings.Contains(p.screen(), "3개 전송 완료"), "no title")
-			old := filepath.Join(h.home, ".rssh", "inbox", "r-old")
-			keep := filepath.Join(h.home, ".rssh", "inbox", "mine")
+			old := filepath.Join(h.home, ".sshdrop", "inbox", "r-old")
+			keep := filepath.Join(h.home, ".sshdrop", "inbox", "mine")
 			os.Mkdir(old, 0o700)
 			os.Mkdir(keep, 0o700)
 			past := time.Now().Add(-9 * 24 * time.Hour)
@@ -270,7 +270,7 @@ func attachTests(rssh, root string) bool {
 		func() { // typing during the transfer holds the path back until Ctrl+Alt+I
 			h := newHost(root, "typing")
 			h.delay = 3 * time.Millisecond
-			p := open(h, rssh, []string{pdf, big})
+			p := open(h, sshdrop, []string{pdf, big})
 			defer p.close()
 			p.p.Write([]byte(hotV))
 			time.Sleep(400 * time.Millisecond)
@@ -287,7 +287,7 @@ func attachTests(rssh, root string) bool {
 		func() {
 			h := newHost(root, "cancel")
 			h.delay = 20 * time.Millisecond
-			p := open(h, rssh, []string{big})
+			p := open(h, sshdrop, []string{big})
 			defer p.close()
 			p.p.Write([]byte(hotV))
 			p.wait(p.screen, "전송 중")
@@ -301,7 +301,7 @@ func attachTests(rssh, root string) bool {
 		func() {
 			h := newHost(root, "deny")
 			h.deny = true
-			p := open(h, rssh, []string{pdf})
+			p := open(h, sshdrop, []string{pdf})
 			defer p.close()
 			p.p.Write([]byte(hotV))
 			got := p.wait(p.screen, "SSH 키를 등록하세요")
@@ -312,7 +312,7 @@ func attachTests(rssh, root string) bool {
 		func() {
 			h := newHost(root, "cut")
 			h.cutAt = 5_000_000
-			p := open(h, rssh, []string{pdf, big})
+			p := open(h, sshdrop, []string{pdf, big})
 			defer p.close()
 			p.p.Write([]byte(hotV))
 			got := p.wait(p.screen, "전송 안 됨")
@@ -329,7 +329,7 @@ func attachTests(rssh, root string) bool {
 					defer wg.Done()
 					f := mk(fmt.Sprintf("pane%d.bin", i), 200_000+i)
 					h := newHost(root, fmt.Sprintf("host%d", i))
-					p := open(h, rssh, []string{f})
+					p := open(h, sshdrop, []string{f})
 					defer p.close()
 					for round := 1; round <= 5; round++ {
 						p.p.Write([]byte(hotV))
