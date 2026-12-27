@@ -5,7 +5,9 @@ package main
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 )
@@ -48,5 +50,14 @@ func shareConnection(ssh string, args []string) ([]string, func()) {
 	if err != nil {
 		return nil, none
 	}
+	// Closing the terminal window kills us before deferred calls run. Exiting
+	// closes the pty, which hangs up ssh.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM)
+	go func() {
+		s := <-sig
+		os.RemoveAll(dir)
+		os.Exit(128 + int(s.(syscall.Signal)))
+	}()
 	return []string{"-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o", "ControlPath=" + dir + "/s"}, func() { os.RemoveAll(dir) }
 }
