@@ -19,8 +19,8 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	const text = "sshdrop 전송 시험\n"
-	paths, err := upload(context.Background(), ssh, strings.Fields(target), []source{{"001-sshdrop_시험.txt", int64(len(text)),
-		func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }}}, func(int) {})
+	paths, err := upload(context.Background(), ssh, nil, strings.Fields(target), &batch{roots: []string{"001-sshdrop_시험.txt"}, files: []source{{name: "001-sshdrop_시험.txt", size: int64(len(text)), mode: 0o600,
+		open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }}}}, func(int) {})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,23 +2,26 @@
 
 [한국어](README.ko.md)
 
-Connect the way you do with `ssh`, then press `Ctrl+Alt+V` to send a screenshot or files from your clipboard to that server. When the upload finishes, the file's path on the server is typed at your prompt, ready for Claude Code, Codex or any other tool running there.
+Connect the way you do with `ssh`, then drop files on the window, or press `Ctrl+Alt+V` to send a screenshot or files from your clipboard. They go to that server. When the upload finishes, the path on the server is typed at your prompt, ready for Claude Code, Codex or any other tool running there.
 
 ```
 sshdrop -p 2222 user@host
 ```
 
-| Key | Action |
+| Do this | Result |
 |---|---|
-| `Ctrl+Alt+V` | Send the files or image on the clipboard and type their path |
+| Drop files or folders on the window | Send them and type their path |
+| `Ctrl+Alt+V` | Send the files, folders or image on the clipboard and type their path |
 | `Ctrl+Alt+I` | Type the path later, if you were typing while the upload ran |
 | `Ctrl+Alt+X` | Cancel the upload |
 
 It takes the same options as `ssh` and runs your system's OpenSSH, so your keys and `~/.ssh/config` keep working. Each window sends only to the server it is connected to. Progress and errors appear in the tab title. It never presses Enter for you.
 
+A terminal types the path of a dropped file, and sshdrop acts on that. A path you paste as text is still typed as text.
+
 ## Status
 
-Early version. Windows 10 x64 with Windows Terminal is used against real servers. Linux (under WSL) and macOS pass the automated transfer tests, but have seen little everyday use. Status messages are in Korean for now.
+Early version. Windows 10 x64 with Windows Terminal is used against real servers. Linux (under WSL) and macOS pass the automated transfer tests, but have seen little everyday use. Drag and drop is tested with what Windows Terminal sends; other terminals should work the same way. Messages are in English or Korean, following your system; set `SSHDROP_LANG=en` or `ko` to choose.
 
 ## Install
 
@@ -49,19 +52,13 @@ On macOS, Option must send Esc for the shortcuts to work:
 
 ## Set up an SSH key, once per server
 
-Logging in with a password works, but **sending files needs a key**. Uploads use a second connection in the background, which has nowhere to ask for a password.
-
-Create a key if you have none: `ssh-keygen -t ed25519`
-
-Windows (cmd):
-
 ```
-type %USERPROFILE%\.ssh\id_ed25519.pub | ssh user@host "umask 077; mkdir -p ~/.ssh; (echo; cat) >> ~/.ssh/authorized_keys"
+sshdrop setup -p 2222 user@host
 ```
 
-Linux and macOS: `ssh-copy-id user@host`
+This puts your public key on the server, asking for your password once. It creates a key if you have none, and changes nothing if the server already accepts your key.
 
-Check it: `ssh -o BatchMode=yes user@host "echo OK"` must print `OK` without asking anything. If your key has a passphrase, load it into ssh-agent with `ssh-add`.
+**On Windows, sending files needs this.** Logging in with a password works, but uploads use a second connection in the background, which has nowhere to ask. On Linux and macOS uploads share the connection you already opened, so passwords and MFA work without a key.
 
 ## Where files go
 
@@ -70,7 +67,9 @@ Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>
 - Uploads older than 7 days are deleted the next time you send something. Copy anything you want to keep.
 - See the space used: `du -sh ~/.sshdrop/inbox`
 - Empty it: `rm -rf ~/.sshdrop/inbox/r-*`
-- Folders and files on network shares cannot be sent; copy those to your PC first. Spaces and special characters in file names become `_`.
+- Folders are sent whole, up to 10,000 files, including hidden files such as `.env` and `.git`. Links to other folders are left out, and the title says how many.
+- Files on network shares cannot be sent; copy them to your PC first.
+- Spaces and special characters in the names of what you send become `_`. Names inside a folder stay as they are.
 - If you `ssh` onward from the server, files still go to the **first** server.
 
 The server needs `sh`, `tar`, `find` and `sha256sum` or `shasum`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.

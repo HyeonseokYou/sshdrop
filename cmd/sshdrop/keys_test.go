@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,15 +111,13 @@ func TestSafeName(t *testing.T) {
 }
 
 func TestLogHidesFileNames(t *testing.T) {
-	dir := t.TempDir()
-	_, missing := fileSources([]string{filepath.Join(dir, "secret.pdf")})
-	_, folder := fileSources([]string{dir})
+	_, missing := collect(context.Background(), []string{filepath.Join(t.TempDir(), "secret.pdf")})
 	server := explain("tar: 001-secret.pdf: something odd", errors.New("exit status 1"))
-	for _, err := range []error{missing, folder, server} {
+	for _, err := range []error{missing, server} {
 		if err == nil {
 			t.Fatal("expected an error")
 		}
-		if l := logText(err); strings.Contains(l, "secret") || strings.Contains(l, filepath.Base(dir)) {
+		if l := logText(err); strings.Contains(l, "secret") {
 			t.Errorf("log would contain a file name: %q", l)
 		}
 	}
@@ -131,5 +131,83 @@ func TestSizeText(t *testing.T) {
 		if got := sizeText(n); got != want {
 			t.Errorf("%d: got %s want %s", n, got, want)
 		}
+	}
+}
+
+func TestPasteHold(t *testing.T) {
+	file := `C:\x\a.txt`
+	if !onWindows {
+		file = "/x/a.txt"
+	}
+	for _, c := range []struct{ in, out, drops string }{
+		{"\x1b[200~" + file + "\x1b[201~", "", file},
+		{"a\x1b[200~" + file + "\x1b[201~b", "ab", file},
+		{"\x1b[200~hello 안녕\r\x1b[201~", "\x1b[200~hello 안녕\r\x1b[201~", ""},
+		{"\x1b[200~" + file + ".no\x1b[201~", "\x1b[200~" + file + ".no\x1b[201~", ""},
+		{"\x1b[200~ab\x1b[201~\x1b[200~\x1b[201~", "\x1b[200~ab\x1b[201~\x1b[200~\x1b[201~", ""},
+	} {
+		for cut := 0; cut <= len(c.in); cut++ {
+			drops := ""
+			f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string) bool {
+				if s == file {
+					drops += s
+				}
+				return s == file
+			}}
+			out := string(f.Feed([]byte(c.in[:cut]))) + string(f.Feed([]byte(c.in[cut:]))) + string(f.Flush())
+			if out != c.out || drops != c.drops {
+				t.Errorf("%q cut=%d: out=%q drops=%q", c.in, cut, out, drops)
+			}
+		}
+	}
+	// without bracketed paste
+	hit := ""
+	f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string) bool { hit = s; return s == file }}
+	if out := string(f.Feed([]byte(file))) + string(f.Flush()); out != "" || hit != file || f.Typed {
+		t.Errorf("raw drop: out=%q hit=%q typed=%v", out, hit, f.Typed)
+	}
+	if out := string(f.Feed([]byte(file+"x"))) + string(f.Flush()); out != file+"x" || !f.Typed {
+		t.Errorf("raw paste: out=%q", out)
+	}
+	big := "\x1b[200~" + file + strings.Repeat("y", 100_000) + "\x1b[201~"
+	if out := string(f.Feed([]byte(big))); out != big {
+		t.Error("a huge paste must pass unchanged")
+	}
+}
+
+func TestSplitPaths(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		win      bool
+	}{
+		{`"C:\a b\c.txt" D:\x.pdf`, `C:\a b\c.txt|D:\x.pdf`, true},
+		{`/a\ b/c\(1\).txt '/x y/z'\''s' "/q w" `, `/a b/c(1).txt|/x y/z's|/q w`, false},
+		{`file:///home/u/%ED%95%9C%20a.txt`, "/home/u/한 a.txt", false},
+	} {
+		got, ok := splitPaths(c.in, c.win)
+		if !ok || strings.Join(got, "|") != c.want {
+			t.Errorf("%s: %q %v", c.in, got, ok)
+		}
+	}
+	if _, ok := splitPaths(`"C:\a`, true); ok {
+		t.Error("unclosed quote accepted")
+	}
+}
+
+func TestCollectFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "내 폴더")
+	os.MkdirAll(filepath.Join(dir, "src", "[id] x"), 0o700)
+	os.WriteFile(filepath.Join(dir, "src", "[id] x", "p (1).tsx"), []byte("abc"), 0o600)
+	b, err := collect(context.Background(), []string{dir})
+	if err != nil || b.count() != 1 || b.size() != 3 || b.roots[0] != "001-내_폴더" {
+		t.Fatalf("%+v %v", b, err)
+	}
+	if last := b.files[len(b.files)-1].name; last != "001-내_폴더/src/[id] x/p (1).tsx" {
+		t.Error("names inside a folder must not change:", last)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := collect(ctx, []string{dir}); err == nil {
+		t.Error("cancel ignored")
 	}
 }

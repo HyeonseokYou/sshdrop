@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -21,66 +22,131 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// batch is one transfer: files, and folders with everything in them.
+type batch struct {
+	roots   []string // what the user picked, as named on the server
+	files   []source
+	skipped int // links to folders, sockets and the like inside a folder
+}
+
 type source struct {
-	name string // safe name used on the server
+	name string // path on the server, below the transfer folder
 	size int64
+	mode int64
+	dir  bool
 	open func() (io.ReadCloser, error)
 }
 
-// readClipboard is a variable so the end-to-end test can replace it.
-var readClipboard = func() ([]source, error) {
-	if err := clipboard.Init(); err != nil {
-		return nil, fmt.Errorf("클립보드를 열 수 없습니다: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+const maxFiles = 10000 // someone dropped a whole drive
+
+func readClipboard(ctx context.Context) (*batch, error) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	raw, err := clipboard.Read(ctx, clipboard.FmtFiles)
-	if err != nil && !errors.Is(err, clipboard.ErrNoData) {
-		return nil, fmt.Errorf("클립보드를 읽지 못했습니다: %w", err)
+	paths, err := clipboardFiles(cctx)
+	if err != nil {
+		return nil, err
 	}
-	listed := 0
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
-			listed++
-		}
+	if len(paths) > 0 {
+		return collect(ctx, paths)
 	}
-	if listed > 0 {
-		paths, err := clipboard.ReadFiles(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("클립보드를 읽지 못했습니다: %w", err)
-		}
-		// ReadFiles silently skips network paths. Never send only some of them.
-		if len(paths) != listed {
-			return nil, errors.New("네트워크 폴더의 파일은 보낼 수 없습니다. 먼저 내 PC로 복사하세요")
-		}
-		return fileSources(paths)
-	}
-	img, err := clipboard.Read(ctx, clipboard.FmtImage)
+	img, err := clipboard.Read(cctx, clipboard.FmtImage)
 	if errors.Is(err, clipboard.ErrNoData) || err == nil && len(img) == 0 {
-		return nil, errors.New("클립보드에 파일이나 이미지가 없습니다")
+		return nil, errors.New(tr("클립보드에 파일이나 이미지가 없습니다", "no files or image on the clipboard"))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("이미지를 읽지 못했습니다: %w", err)
+		return nil, fmt.Errorf("%s: %w", tr("이미지를 읽지 못했습니다", "cannot read the image"), err)
 	}
-	return []source{{"001.png", int64(len(img)), func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(img)), nil
-	}}}, nil
+	return &batch{roots: []string{"001.png"}, files: []source{{name: "001.png", size: int64(len(img)), mode: 0o600,
+		open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(img)), nil }}}}, nil
 }
 
-func fileSources(paths []string) ([]source, error) {
-	var out []source
+// collect lists files and the contents of folders. Names inside a folder are
+// kept as they are, because the files may refer to each other.
+func collect(ctx context.Context, paths []string) (*batch, error) {
+	b := &batch{}
+	add := func(p, name string, st os.FileInfo) error {
+		if len(b.files) >= maxFiles {
+			return fmt.Errorf(tr("파일이 %d개를 넘습니다. ZIP으로 묶어서 보내세요", "more than %d files; send a ZIP instead"), maxFiles)
+		}
+		if strings.ContainsFunc(name, unicode.IsControl) || strings.Contains(name, `\`) {
+			return &fileError{tr("이름에 쓸 수 없는 문자가 있습니다", "unsupported character in name"), filepath.Base(p)}
+		}
+		mode := int64(0o600)
+		if st.IsDir() || !onWindows && st.Mode()&0o100 != 0 {
+			mode = 0o700
+		}
+		src := source{name: name, mode: mode, dir: st.IsDir(), open: func() (io.ReadCloser, error) { return os.Open(p) }}
+		if !src.dir {
+			src.size = st.Size()
+		}
+		b.files = append(b.files, src)
+		return nil
+	}
 	for i, p := range paths {
+		unreadable := &fileError{tr("파일을 읽을 수 없습니다", "cannot read"), filepath.Base(p)}
 		st, err := os.Stat(p)
 		if err != nil {
-			return nil, &fileError{"파일을 읽을 수 없습니다", filepath.Base(p)}
+			return nil, unreadable
 		}
-		if !st.Mode().IsRegular() {
-			return nil, &fileError{"폴더는 보낼 수 없습니다", filepath.Base(p)}
+		root := fmt.Sprintf("%03d-%s", i+1, safeName(filepath.Base(p)))
+		b.roots = append(b.roots, root)
+		if st.Mode().IsRegular() {
+			if err := add(p, root, st); err != nil {
+				return nil, err
+			}
+			continue
 		}
-		out = append(out, source{fmt.Sprintf("%03d-%s", i+1, safeName(filepath.Base(p))), st.Size(),
-			func() (io.ReadCloser, error) { return os.Open(p) }})
+		if !st.IsDir() {
+			return nil, unreadable
+		}
+		if l, err := os.Lstat(p); err == nil && l.Mode()&os.ModeSymlink != 0 {
+			if p, err = filepath.EvalSymlinks(p); err != nil {
+				return nil, unreadable
+			}
+		}
+		err = filepath.WalkDir(p, func(f string, d os.DirEntry, err error) error {
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err != nil {
+				return err
+			}
+			st, err := os.Stat(f) // follows links to files
+			if err != nil || !st.Mode().IsRegular() && !d.IsDir() {
+				b.skipped++
+				return nil
+			}
+			rel, err := filepath.Rel(p, f)
+			if err != nil {
+				return err
+			}
+			return add(f, path.Join(root, norm.NFC.String(filepath.ToSlash(rel))), st)
+		})
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			return nil, &fileError{unreadable.msg, filepath.Base(pe.Path)}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out, nil
+	return b, nil
+}
+
+func (b *batch) count() (n int) {
+	for _, f := range b.files {
+		if !f.dir {
+			n++
+		}
+	}
+	return
+}
+
+func (b *batch) size() (n int64) {
+	for _, f := range b.files {
+		n += f.size
+	}
+	return
 }
 
 // safeName joins decomposed Hangul from macOS (NFD) into whole syllables. It keeps letters of any language and digits, so the path needs no
@@ -152,19 +218,21 @@ const script = `umask 077; set -e; b="${HOME:?}/.sshdrop/inbox"; mkdir -p "$b"
 find "$b" -mindepth 1 -maxdepth 1 -type d \( -name "r-*" -o -name ".tmp-*" \) -mtime +6 -exec rm -rf {} + || :
 t=$(mktemp -d "$b/.tmp-XXXXXX"); trap "rm -rf \"$t\"" EXIT; trap "exit 1" HUP INT TERM
 cd "$t"; tar -xf -
-if command -v sha256sum >/dev/null; then sha256sum -c --quiet SHA256SUMS >&2; else shasum -a 256 -c SHA256SUMS >&2; fi
+test -f SHA256SUMS
+if ! test -s SHA256SUMS; then :; elif command -v sha256sum >/dev/null; then sha256sum -c --quiet SHA256SUMS >&2; else shasum -a 256 -c SHA256SUMS >&2; fi
 rm -f SHA256SUMS; cd "$b"
 mv "$t" "$b/ID"; trap - EXIT; echo "SSHDROP-OK $b/ID"`
 
-// upload streams files over a separate, non-interactive ssh connection and
-// returns their absolute paths on the server.
-func upload(ctx context.Context, ssh string, args []string, files []source, progress func(pct int)) ([]string, error) {
+// upload streams a batch over a separate, non-interactive ssh connection and
+// returns the absolute paths on the server. shared holds extra ssh options that
+// reuse the connection of the terminal session, where that is possible.
+func upload(ctx context.Context, ssh string, shared, args []string, b *batch, progress func(pct int)) ([]string, error) {
 	var rnd [4]byte
 	rand.Read(rnd[:])
 	id := fmt.Sprintf("r-%s-%x", time.Now().Format("20060102-150405"), rnd)
 	opts, dest := splitArgs(args)
-	argv := []string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-		"-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no"}
+	argv := append(shared[:len(shared):len(shared)], "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+		"-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no")
 	argv = append(append(argv, opts...), dest, "exec sh -c '"+strings.ReplaceAll(script, "ID", id)+"'")
 	cmd := exec.CommandContext(ctx, ssh, argv...)
 	cmd.WaitDelay = 3 * time.Second
@@ -178,11 +246,15 @@ func upload(ctx context.Context, ssh string, args []string, files []source, prog
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	sendErr := send(in, files, progress)
+	w := bufio.NewWriterSize(in, 256*1024)
+	sendErr := send(w, b, progress)
+	if sendErr == nil {
+		sendErr = w.Flush()
+	}
 	in.Close()
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
-		return nil, errors.New("취소했습니다")
+		return nil, errors.New(tr("취소했습니다", "cancelled"))
 	}
 	var local *fileError
 	if errors.As(sendErr, &local) {
@@ -197,12 +269,12 @@ func upload(ctx context.Context, ssh string, args []string, files []source, prog
 			continue
 		}
 		var out []string
-		for _, f := range files {
-			out = append(out, dir+"/"+f.name)
+		for _, name := range b.roots {
+			out = append(out, dir+"/"+name)
 		}
 		return out, nil
 	}
-	return nil, errors.New("서버가 완료를 확인해 주지 않았습니다")
+	return nil, errors.New(tr("서버가 완료를 확인해 주지 않았습니다", "the server did not confirm the transfer"))
 }
 
 // fileError and serverError carry text that may name a file. The user sees it;
@@ -227,13 +299,6 @@ func logText(err error) string {
 	return err.Error()
 }
 
-func totalSize(files []source) (n int64) {
-	for _, f := range files {
-		n += f.size
-	}
-	return
-}
-
 func sizeText(n int64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB"}
 	v, u := float64(n), 0
@@ -247,18 +312,25 @@ func sizeText(n int64) string {
 	return fmt.Sprintf("%.1f%s", v, units[u])
 }
 
-func send(w io.Writer, files []source, progress func(int)) error {
-	total, done := totalSize(files), int64(0)
+func send(w io.Writer, b *batch, progress func(int)) error {
+	total, done := b.size(), int64(0)
 	tw := tar.NewWriter(w)
 	var sums strings.Builder
 	last := -1
-	for _, f := range files {
-		if err := tw.WriteHeader(&tar.Header{Name: f.name, Size: f.size, Mode: 0o600, ModTime: time.Now()}); err != nil {
+	for _, f := range b.files {
+		hdr := &tar.Header{Name: f.name, Size: f.size, Mode: f.mode, ModTime: time.Now()}
+		if f.dir {
+			hdr.Name, hdr.Typeflag = f.name+"/", tar.TypeDir
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
 			return err
+		}
+		if f.dir {
+			continue
 		}
 		r, err := f.open()
 		if err != nil {
-			return &fileError{"파일을 열 수 없습니다", f.name}
+			return &fileError{tr("파일을 열 수 없습니다", "cannot open"), f.name}
 		}
 		h := sha256.New()
 		buf := make([]byte, 256*1024)
@@ -279,7 +351,7 @@ func send(w io.Writer, files []source, progress func(int)) error {
 			}
 			if err != nil && left > 0 {
 				r.Close()
-				return &fileError{"전송 중에 파일이 바뀌었습니다", f.name}
+				return &fileError{tr("전송 중에 파일이 바뀌었습니다", "file changed during the transfer"), f.name}
 			}
 		}
 		r.Close()
@@ -297,11 +369,11 @@ func send(w io.Writer, files []source, progress func(int)) error {
 func explain(stderr string, err error) error {
 	switch {
 	case strings.Contains(stderr, "Permission denied ("):
-		return errors.New("비밀번호 없이 접속할 수 없습니다. SSH 키를 등록하세요")
+		return errors.New(tr("SSH 키를 등록하세요: sshdrop setup 계정@주소", "no SSH key on this server; run: sshdrop setup user@host"))
 	case strings.Contains(stderr, "Host key verification failed"):
-		return errors.New("서버 지문을 확인할 수 없습니다")
+		return errors.New(tr("서버 지문을 확인할 수 없습니다", "the server's host key could not be verified"))
 	case strings.Contains(stderr, "No space left"):
-		return errors.New("서버 디스크가 가득 찼습니다")
+		return errors.New(tr("서버 디스크가 가득 찼습니다", "the server's disk is full"))
 	}
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
 	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {

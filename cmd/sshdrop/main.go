@@ -16,6 +16,8 @@ import (
 	"github.com/HyeonseokYou/sshdrop/ptyx"
 )
 
+var rawInput = readInput // replaced in test builds to record input
+
 func main() { os.Exit(run()) }
 
 func fail(a ...any) int { fmt.Fprintln(os.Stderr, append([]any{"sshdrop:"}, a...)...); return 1 }
@@ -26,13 +28,19 @@ func run() int {
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 	}
 	if len(os.Args) < 2 {
-		return fail("usage: sshdrop takes the same arguments as ssh, e.g. sshdrop -p 2222 user@host")
+		return fail("usage: sshdrop [ssh options] user@host        connect, like ssh\n       sshdrop setup [ssh options] user@host  put your SSH key on the server")
 	}
 	ssh, err := sshPath()
 	if err != nil {
 		return fail("OpenSSH client not found:", err)
 	}
-	argv := append([]string{ssh}, os.Args[1:]...)
+	if len(os.Args) > 2 && os.Args[1] == "setup" {
+		return setup(ssh, os.Args[2:])
+	}
+	conn, cleanup := shareConnection(ssh, os.Args[1:])
+	defer cleanup()
+	argv := append([]string{ssh}, conn...)
+	argv = append(argv, os.Args[1:]...)
 	_, name := splitArgs(os.Args[1:])
 
 	// The log records events only, never typed text, output or file names.
@@ -76,7 +84,7 @@ func run() int {
 	go func() {
 		b := make([]byte, 8*1024)
 		for {
-			n, err := readInput(b)
+			n, err := rawInput(b)
 			if err != nil {
 				log.Print("input: ", err)
 				return
@@ -86,14 +94,14 @@ func run() int {
 	}()
 	go func() { // the only writer to the pty
 		f := &Filter{}
-		a := &attach{ssh: ssh, args: os.Args[1:], name: name, scr: scr, keys: f,
-			results: make(chan result), progress: make(chan string, 1)}
-		f.On = a.onKey
+		a := &attach{ssh: ssh, args: os.Args[1:], conn: conn, name: name, scr: scr, keys: f,
+			results: make(chan result), progress: make(chan progress, 1)}
+		f.On, f.OnPaste = a.onKey, a.onPaste
 		tick := time.Tick(500 * time.Millisecond)
 		for {
 			var timeout <-chan time.Time
-			if len(f.pend) > 0 {
-				timeout = time.After(30 * time.Millisecond)
+			if d := f.Wait(); d > 0 {
+				timeout = time.After(d)
 			}
 			select {
 			case in := <-input:

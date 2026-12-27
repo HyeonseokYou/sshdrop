@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Filter picks the Ctrl+Alt hotkeys (v, i, x) out of the input stream and
@@ -15,6 +16,11 @@ type Filter struct {
 	// Typed is set when the user presses any other key. The owner resets it.
 	Typed bool
 
+	// OnPaste sees pasted text that looks like a file path. True swallows it.
+	OnPaste func(text string) bool
+
+	grab  int    // 0 no, 1 inside a bracketed paste, 2 a paste without brackets
+	held  []byte // the paste so far
 	pend  []byte // incomplete escape sequence, held until the next Feed or Flush
 	paste bool   // inside a bracketed paste: never treat content as a hotkey
 	eaten [256]bool
@@ -22,13 +28,48 @@ type Filter struct {
 
 const maxSeq = 64
 
+const maxHeld = 32 * 1024
+
+// Wait is how long to wait for more input before calling Flush; 0 is forever.
+func (f *Filter) Wait() time.Duration {
+	switch {
+	case f.grab == 1:
+		return 500 * time.Millisecond
+	case f.grab == 2 || len(f.pend) > 0:
+		return 30 * time.Millisecond
+	}
+	return 0
+}
+
 func (f *Filter) Feed(in []byte) (out []byte) {
+	// Without bracketed paste, a drop is a burst of text no one can type.
+	if f.OnPaste != nil && !f.paste && len(f.pend) == 0 && !bytes.ContainsRune(in, 0x1b) &&
+		(f.grab == 2 || f.grab == 0 && len(in) >= 4 && pathLike(string(in))) {
+		f.grab = 2
+		if f.held = append(f.held, in...); len(f.held) > maxHeld {
+			out = f.release()
+		}
+		return
+	}
+	if f.grab == 2 {
+		out = f.endRaw()
+	}
 	b := append(f.pend, in...)
 	f.pend = nil
+	put := func(p ...byte) {
+		if f.grab == 0 {
+			out = append(out, p...)
+			return
+		}
+		f.held = append(f.held, p...)
+		if len(f.held) >= 4 && !pathLike(string(f.held)) || len(f.held) > maxHeld {
+			out = append(out, f.release()...)
+		}
+	}
 	for i := 0; i < len(b); {
 		if b[i] != 0x1b {
-			f.Typed = true
-			out = append(out, b[i])
+			f.Typed = f.Typed || f.grab == 0
+			put(b[i])
 			i++
 			continue
 		}
@@ -39,14 +80,14 @@ func (f *Filter) Feed(in []byte) (out []byte) {
 		}
 		if key := map[byte]byte{0x16: 'v', 0x09: 'i', 0x18: 'x'}[rest[1]]; key != 0 && !f.paste {
 			if ins, ok := f.On(key, "legacy"); ok {
-				out = append(out, ins...)
+				put(ins...)
 				i += 2
 				continue
 			}
 		}
 		if rest[1] != '[' {
-			f.Typed = true
-			out = append(out, b[i])
+			f.Typed = f.Typed || f.grab == 0
+			put(b[i])
 			i++
 			continue
 		}
@@ -59,34 +100,73 @@ func (f *Filter) Feed(in []byte) (out []byte) {
 				f.pend = bytes.Clone(rest)
 				return
 			}
-			return append(out, rest...)
+			put(rest...)
+			return
 		}
 		seq := string(rest[2 : n+1])
 		i += n + 1
-		if seq == "200~" || seq == "201~" {
-			f.paste = seq == "200~"
+		if seq == "200~" {
+			f.paste = true
+			if f.OnPaste != nil {
+				f.grab, f.held = 1, nil
+				continue
+			}
+		} else if seq == "201~" {
+			f.paste = false
+			if f.grab == 1 {
+				if f.OnPaste(string(f.held)) {
+					f.grab, f.held = 0, nil
+					continue
+				}
+				out = append(out, f.release()...)
+			}
 		} else if key, enc, press := hotkey(seq); key != 0 && !f.paste {
 			if press {
 				var ins []byte
 				ins, f.eaten[key] = f.On(key, enc)
-				out = append(out, ins...)
+				put(ins...)
 			}
 			if f.eaten[key] {
 				continue // the release of a consumed key is consumed too
 			}
 		}
-		f.Typed = f.Typed || isTyping(seq)
-		out = append(out, rest[:n+1]...)
+		f.Typed = f.Typed || f.grab == 0 && isTyping(seq)
+		put(rest[:n+1]...)
 	}
 	return
 }
 
-// Flush gives up waiting for the rest of a sequence (a lone Esc key press).
-func (f *Filter) Flush() []byte {
-	p := f.pend
+// release gives up on a held paste and returns it as it came.
+func (f *Filter) release() (out []byte) {
+	if f.grab == 1 {
+		out = []byte("\x1b[200~")
+	}
+	out = append(out, f.held...)
+	f.grab, f.held, f.Typed = 0, nil, true
+	return
+}
+
+func (f *Filter) endRaw() []byte {
+	if f.OnPaste(string(f.held)) {
+		f.grab, f.held = 0, nil
+		return nil
+	}
+	return f.release()
+}
+
+// Flush gives up waiting: for the rest of a sequence (a lone Esc key press),
+// or for the end of a paste.
+func (f *Filter) Flush() (out []byte) {
+	switch f.grab {
+	case 1:
+		out = f.release()
+	case 2:
+		out = f.endRaw()
+	}
+	f.Typed = f.Typed || len(f.pend) > 0
+	out = append(out, f.pend...)
 	f.pend = nil
-	f.Typed = f.Typed || len(p) > 0
-	return p
+	return
 }
 
 func num(s string) int {

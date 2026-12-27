@@ -3,11 +3,28 @@
 package main
 
 import (
+	"context"
 	"os"
+	"strconv"
 	"strings"
 )
 
-// Only in end-to-end test builds: take files from the environment.
+// Only in end-to-end test builds: take the clipboard from the environment.
 func init() {
-	readClipboard = func() ([]source, error) { return fileSources(strings.Split(os.Getenv("SSHDROP_TEST_FILES"), "|")) }
+	clipboardFiles = func(context.Context) ([]string, error) {
+		if v := os.Getenv("SSHDROP_TEST_FILES"); v != "" {
+			return strings.Split(v, "|"), nil
+		}
+		return nil, nil
+	}
+	clipboardText = func(context.Context) (string, error) { return os.Getenv("SSHDROP_TEST_TEXT"), nil }
+	if p := os.Getenv("SSHDROP_TEST_DUMP"); p != "" {
+		f, _ := os.Create(p)
+		real := readInput
+		rawInput = func(b []byte) (int, error) {
+			n, err := real(b)
+			f.WriteString(strconv.Quote(string(b[:n])) + "\n")
+			return n, err
+		}
+	}
 }

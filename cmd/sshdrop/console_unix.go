@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
 
 	"golang.org/x/term"
 )
@@ -22,3 +23,30 @@ func setupConsole() (func(), error) {
 func readInput(b []byte) (int, error) { return os.Stdin.Read(b) }
 
 func detach(*exec.Cmd) {}
+
+func systemKorean() bool { return false } // the environment decides
+
+// shareConnection lets transfers use the connection of the terminal session, so
+// passwords and MFA are asked only once. It keeps out of the way if the user has
+// set up sharing in ~/.ssh/config.
+func shareConnection(ssh string, args []string) ([]string, func()) {
+	none := func() {}
+	opts, dest := splitArgs(args)
+	if dest == "" {
+		return nil, none
+	}
+	conf, err := exec.Command(ssh, append(append([]string{"-G"}, opts...), dest)...).Output()
+	if err != nil {
+		return nil, none
+	}
+	for _, l := range strings.Split(string(conf), "\n") {
+		if v, ok := strings.CutPrefix(l, "controlpath "); ok && v != "none" {
+			return nil, none
+		}
+	}
+	dir, err := os.MkdirTemp("/tmp", "sshdrop-") // socket paths must be short; mode 0700
+	if err != nil {
+		return nil, none
+	}
+	return []string{"-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o", "ControlPath=" + dir + "/s"}, func() { os.RemoveAll(dir) }
+}

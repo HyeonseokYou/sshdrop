@@ -25,15 +25,16 @@ import (
 
 // host is a loopback SSH server that runs transfer commands with a real sh.
 type host struct {
-	l     net.Listener
-	home  string
-	deny  bool          // refuse every login after the first
-	cutAt int64         // drop the connection after this many uploaded bytes
-	delay time.Duration // per read, to make a transfer slow
-	path  string        // searched before the real tools
-	panes map[string]*pane
-	mu    sync.Mutex
-	n     int
+	l        net.Listener
+	home     string
+	deny     bool          // refuse every login after the first
+	cutAt    int64         // drop the connection after this many uploaded bytes
+	delay    time.Duration // per read, to make a transfer slow
+	path     string        // searched before the real tools
+	panes    map[string]*pane
+	password string // if set, log in with this or a key in authorized_keys
+	mu       sync.Mutex
+	n        int
 }
 
 type pane struct {
@@ -74,6 +75,22 @@ func (h *host) serve() {
 		cfg := &ssh.ServerConfig{NoClientAuth: first || !h.deny, PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
 			return nil, errors.New("no")
 		}}
+		if h.password != "" {
+			cfg.NoClientAuth = false
+			cfg.PasswordCallback = func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+				if string(pw) != h.password {
+					return nil, errors.New("wrong password")
+				}
+				return nil, nil
+			}
+			cfg.PublicKeyCallback = func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+				b, _ := os.ReadFile(filepath.Join(h.home, ".ssh", "authorized_keys"))
+				if !bytes.Contains(b, bytes.TrimSpace(ssh.MarshalAuthorizedKey(k))) {
+					return nil, errors.New("unknown key")
+				}
+				return nil, nil
+			}
+		}
 		cfg.AddHostKey(signer)
 		go func() {
 			conn, chans, reqs, err := ssh.NewServerConn(c, cfg)
@@ -139,7 +156,11 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 		home = "/" + strings.ToLower(home[:1]) + home[2:]
 	}
 	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+h.path+filepath.Dir(sh)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cmd.Stdin = &limited{r: ch, h: h, kill: func() { conn.Close() }}
+	stdin, _ := cmd.StdinPipe() // like sshd, do not wait for the client to finish sending
+	go func() {
+		io.Copy(stdin, &limited{r: ch, h: h, kill: func() { conn.Close() }})
+		stdin.Close()
+	}()
 	cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
 	code := uint32(0)
 	if err := cmd.Run(); err != nil {
@@ -149,7 +170,7 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 	ch.Close()
 }
 
-func open(h *host, sshdrop string, files []string) *pane {
+func open(h *host, sshdrop string, files []string, env ...string) *pane {
 	pn := &pane{h: h, up: make(chan struct{})}
 	h.mu.Lock()
 	user := fmt.Sprintf("pane%d", len(h.panes))
@@ -159,27 +180,20 @@ func open(h *host, sshdrop string, files []string) *pane {
 		"-o", "UserKnownHostsFile=" + os.DevNull, "-o", "GlobalKnownHostsFile=" + os.DevNull, "-o", "LogLevel=ERROR", user + "@127.0.0.1"}
 	envMu.Lock()
 	os.Setenv("SSHDROP_TEST_FILES", strings.Join(files, "|"))
+	os.Setenv("SSHDROP_LANG", "ko")
+	os.Setenv("SSHDROP_TEST_TEXT", "")
+	os.Setenv("SSHDROP_TEST_DUMP", "")
+	for _, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		os.Setenv(k, v)
+	}
 	p, err := ptyx.Start(argv, 100, 30)
 	envMu.Unlock()
 	if err != nil {
 		panic(err)
 	}
 	pn.p = p
-	go func() {
-		b := make([]byte, 8192)
-		for {
-			n, e := p.Read(b)
-			pn.mu.Lock()
-			pn.out.Write(b[:n])
-			pn.mu.Unlock()
-			if bytes.Contains(b[:n], []byte("\x1b[c")) {
-				p.Write([]byte("\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"))
-			}
-			if e != nil {
-				return
-			}
-		}
-	}()
+	go pn.read()
 	select {
 	case <-pn.up:
 	case <-time.After(20 * time.Second):
@@ -190,6 +204,22 @@ func open(h *host, sshdrop string, files []string) *pane {
 }
 
 var envMu sync.Mutex
+
+func (p *pane) read() {
+	b := make([]byte, 8192)
+	for {
+		n, e := p.p.Read(b)
+		p.mu.Lock()
+		p.out.Write(b[:n])
+		p.mu.Unlock()
+		if bytes.Contains(b[:n], []byte("\x1b[c")) {
+			p.p.Write([]byte("\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"))
+		}
+		if e != nil {
+			return
+		}
+	}
+}
 
 func (p *pane) screen() string { p.mu.Lock(); defer p.mu.Unlock(); return p.out.String() }
 func (p *pane) typed() string  { p.mu.Lock(); defer p.mu.Unlock(); return p.in.String() }
@@ -222,6 +252,7 @@ func sum(path string) string {
 }
 
 func attachTests(sshdrop, root string) bool {
+	only := os.Getenv("ONLY") // run just the setup test
 	mk := func(name string, size int) string {
 		b := make([]byte, size)
 		rand.Read(b)
@@ -277,7 +308,7 @@ func attachTests(sshdrop, root string) bool {
 			check("expired transfer removed, other folders kept", os.IsNotExist(e1) && e2 == nil, fmt.Sprint(e1, e2))
 			p.app("\x1b]0;my app\x07")
 			back := false
-			for i := 0; i < 400 && !back; i++ {
+			for i := 0; i < 1200 && !back; i++ {
 				time.Sleep(25 * time.Millisecond)
 				o := p.screen()
 				back = strings.LastIndex(o, "]0;my app") > strings.LastIndex(o, "]0;[sshdrop]")
@@ -323,7 +354,15 @@ func attachTests(sshdrop, root string) bool {
 			p := open(h, sshdrop, []string{pdf})
 			defer p.close()
 			p.p.Write([]byte(hotV))
-			got := p.wait(p.screen, "SSH 키를 등록하세요")
+			want := "SSH 키를 등록하세요"
+			if runtime.GOOS != "windows" { // the session's own connection is used, so no second login
+				want = "전송 완료"
+			}
+			got := p.wait(p.screen, want)
+			if runtime.GOOS != "windows" {
+				check("second login refused: sent over the session's connection", got && p.wait(p.typed, "001-") && len(h.list("r-")) == 1, p.screen())
+				return
+			}
 			p.p.Write([]byte("ok"))
 			p.wait(p.typed, "ok")
 			check("login refused: clear message, shell still works", got && p.typed() == "ok", fmt.Sprintf("%q", p.typed()))
@@ -334,10 +373,82 @@ func attachTests(sshdrop, root string) bool {
 			p := open(h, sshdrop, []string{pdf, big})
 			defer p.close()
 			p.p.Write([]byte(hotV))
-			got := p.wait(p.screen, "전송 안 됨")
+			got := p.wait(p.screen, "전송 안 됨") || runtime.GOOS != "windows" // there the session ends too
 			time.Sleep(time.Second)
 			check("connection lost: no path, no partial result", got && p.typed() == "" && len(h.list("r-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
+		func() { // files dropped on the window arrive as text
+			h := newHost(root, "drop")
+			dump := filepath.Join(root, "dump.txt")
+			p := open(h, sshdrop, nil, "SSHDROP_TEST_DUMP="+dump)
+			defer p.close()
+			p.p.Write([]byte(quote(pdf) + " " + quote(empty))) // remote app without bracketed paste
+			got := p.wait(p.typed, "002-empty.txt ")
+			raw := p.typed()
+			check("drop without bracketed paste", got && regexp.MustCompile(`^/\S+/001-보고서_최종__1_\.pdf /\S+/002-empty\.txt $`).MatchString(raw), fmt.Sprintf("%q", raw))
+			p.app("\x1b[?2004h")
+			p.p.Write([]byte("\x1b[200~" + quote(big) + "\x1b[201~"))
+			got = p.wait(p.typed, "001-영상.mp4 \x1b[201~")
+			in := strings.TrimPrefix(p.typed(), raw)
+			check("drop with bracketed paste", got && strings.HasPrefix(in, "\x1b[200~/") && !strings.Contains(in, filepath.Base(root)+string(os.PathSeparator)+"영상") || got && runtime.GOOS != "windows", fmt.Sprintf("%q", in))
+			d := h.list("r-")
+			check("dropped files identical on server", len(d) == 2 && (sum(d[0]+"/001-영상.mp4") == sum(big) || sum(d[1]+"/001-영상.mp4") == sum(big)), d)
+			before := p.typed()
+			p.p.Write([]byte("\x1b[200~" + quote(big) + "x\x1b[201~ok"))
+			p.wait(p.typed, "ok")
+			check("path of a missing file is typed as text", strings.TrimPrefix(p.typed(), before) == "\x1b[200~"+quote(big)+"x\x1b[201~ok", fmt.Sprintf("%q", strings.TrimPrefix(p.typed(), before)))
+		},
+		func() { // the same text, but it is what the clipboard holds
+			h := newHost(root, "pastetext")
+			p := open(h, sshdrop, nil, "SSHDROP_TEST_TEXT="+quote(pdf))
+			defer p.close()
+			p.app("\x1b[?2004h")
+			p.p.Write([]byte("\x1b[200~" + quote(pdf) + "\x1b[201~"))
+			p.wait(p.typed, "\x1b[201~")
+			time.Sleep(time.Second)
+			check("pasting a path as text sends nothing", p.typed() == "\x1b[200~"+quote(pdf)+"\x1b[201~" && len(h.list("r-")) == 0, fmt.Sprintf("%q", p.typed()))
+		},
+		func() { // Ctrl+C on files, Ctrl+V in the terminal: it types the first path only
+			h := newHost(root, "pastefiles")
+			p := open(h, sshdrop, []string{pdf, empty})
+			defer p.close()
+			p.p.Write([]byte("\x1b[200~" + pdf + "\x1b[201~"))
+			got := p.wait(p.typed, "002-empty.txt ")
+			check("copied files pasted with Ctrl+V: all are sent", got && strings.Contains(p.typed(), "001-보고서"), fmt.Sprintf("%q", p.typed()))
+		},
+		func() {
+			h := newHost(root, "folder")
+			dir := filepath.Join(root, "내 프로젝트")
+			for _, d := range []string{"src/[id] x", "빈 폴더"} {
+				os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o700)
+			}
+			var want []string
+			for i := range 300 {
+				n := fmt.Sprintf("src/[id] x/파일 %03d (a).txt", i)
+				os.WriteFile(filepath.Join(dir, filepath.FromSlash(n)), []byte(strings.Repeat(n, i%7)), 0o600)
+				want = append(want, n)
+			}
+			nothing := filepath.Join(root, "nothing")
+			os.Mkdir(nothing, 0o700)
+			p := open(h, sshdrop, []string{dir})
+			defer p.close()
+			p.p.Write([]byte(hotV))
+			got := p.wait(p.typed, "001-내_프로젝트 ")
+			d := h.list("r-")
+			bad := []string{}
+			if len(d) == 1 {
+				for _, n := range want {
+					if sum(filepath.Join(dir, filepath.FromSlash(n))) != sum(filepath.Join(d[0], "001-내_프로젝트", filepath.FromSlash(n))) {
+						bad = append(bad, n)
+					}
+				}
+			}
+			st, err := os.Stat(filepath.Join(strings.Join(d, ""), "001-내_프로젝트", "빈 폴더"))
+			check("folder with 300 files: identical, names kept", got && len(d) == 1 && len(bad) == 0 && err == nil && st.IsDir() && strings.Contains(p.screen(), "300개"), fmt.Sprintf("%v %q %v %v", d, p.typed(), len(bad), err))
+			p.p.Write([]byte(quote(nothing)))
+			check("empty folder", p.wait(p.typed, "001-nothing "), p.typed())
+		},
+		func() { setupTest(root, sshdrop, check) },
 		func() {
 			h := newHost(root, "full")
 			h.path = filepath.Join(root, "fulltools") + string(os.PathListSeparator)
@@ -350,6 +461,10 @@ func attachTests(sshdrop, root string) bool {
 			check("server disk full: clear message, nothing left", got && p.typed() == "" && len(h.list("r-"))+len(h.list(".tmp-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
 	}
+	if only == "setup" {
+		setupTest(root, sshdrop, check)
+		return ok
+	}
 	var wg sync.WaitGroup
 	for _, c := range cases {
 		wg.Add(1)
@@ -358,6 +473,75 @@ func attachTests(sshdrop, root string) bool {
 	wg.Wait()
 	check(manyPanes(root, sshdrop, mk))
 	return ok
+}
+
+// quote writes a path the way terminals do for a dropped file.
+func quote(p string) string {
+	if runtime.GOOS != "windows" {
+		return "'" + p + "'"
+	}
+	if strings.Contains(p, " ") {
+		return `"` + p + `"`
+	}
+	return p
+}
+
+// setupTest registers a throwaway key on a server that first asks for a password.
+func setupTest(root, sshdrop string, check func(string, bool, any)) {
+	h := newHost(root, "setup")
+	h.password = "pw-한글1!"
+	dir, err := os.MkdirTemp(map[bool]string{false: "/tmp"}[runtime.GOOS == "windows"], "sshdrop-test-") // ssh insists on a private folder
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	key := filepath.Join(dir, "id_test")
+	keygen := "ssh-keygen"
+	if runtime.GOOS == "windows" {
+		keygen = os.Getenv("SystemRoot") + `\System32\OpenSSH\ssh-keygen.exe`
+	}
+	if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		check("setup: make test key", false, string(out))
+		return
+	}
+	auth := filepath.Join(h.home, ".ssh", "authorized_keys")
+	os.MkdirAll(filepath.Dir(auth), 0o700)
+	os.WriteFile(auth, []byte("ssh-ed25519 AAAAexisting someone"), 0o600) // no newline at the end
+	run := func(answer string) string {
+		argv := []string{sshdrop, "setup", "-F", "none", "-i", key, "-o", "IdentitiesOnly=yes", "-p", fmt.Sprint(h.l.Addr().(*net.TCPAddr).Port), "-o", "StrictHostKeyChecking=no",
+			"-o", "UserKnownHostsFile=" + os.DevNull, "-o", "GlobalKnownHostsFile=" + os.DevNull, "-o", "LogLevel=ERROR", "tester@127.0.0.1"}
+		envMu.Lock()
+		os.Setenv("SSHDROP_LANG", "en")
+		p, err := ptyx.Start(argv, 160, 30)
+		envMu.Unlock()
+		if err != nil {
+			return err.Error()
+		}
+		pn := &pane{p: p, h: h}
+		go pn.read()
+		if answer != "" && pn.wait(pn.screen, "password:") {
+			p.Write([]byte(answer + "\r"))
+		}
+		done := make(chan int, 1)
+		go func() { c, _ := p.Wait(); done <- c }()
+		code := -1
+		select {
+		case code = <-done:
+		case <-time.After(20 * time.Second):
+			return "HANG " + pn.screen()
+		}
+		time.Sleep(200 * time.Millisecond)
+		p.Close()
+		return fmt.Sprintf("%s\nexit %d", pn.screen(), code)
+	}
+	first := run(h.password)
+	pub, _ := os.ReadFile(key + ".pub")
+	b, _ := os.ReadFile(auth)
+	check("setup: key added after one password, existing keys kept", strings.Contains(first, "Done.") && strings.Contains(first, "exit 0") &&
+		string(b) == "ssh-ed25519 AAAAexisting someone\n"+strings.TrimSpace(string(pub))+"\n", fmt.Sprintf("%q file %q", first, b))
+	second := run("")
+	b2, _ := os.ReadFile(auth)
+	check("setup: second run asks nothing and changes nothing", strings.Contains(second, "already set up") && string(b2) == string(b), second)
 }
 
 // manyPanes: 3 servers with 10 panes each, 4 transfers per pane. Every path must

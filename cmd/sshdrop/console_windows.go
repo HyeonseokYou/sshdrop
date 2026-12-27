@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unicode/utf16"
 
@@ -60,4 +61,12 @@ func readInput(b []byte) (int, error) {
 // the modes of ours.
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+}
+
+// shareConnection: OpenSSH for Windows cannot share a connection.
+func shareConnection(string, []string) ([]string, func()) { return nil, func() {} }
+
+func systemKorean() bool {
+	l, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
+	return err == nil && len(l) > 0 && strings.HasPrefix(l[0], "ko")
 }
