@@ -36,6 +36,8 @@ Linux and macOS:
 ./install.sh
 ```
 
+To also start it with a shorter name of your choice, such as `rssh`, add `-Alias rssh` on Windows or `--alias rssh` on Linux and macOS.
+
 On Linux and macOS your terminal may need Option or Alt set to act as Meta (Esc+).
 
 ## Set up an SSH key, once per server

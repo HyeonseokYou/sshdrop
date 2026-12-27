@@ -36,6 +36,13 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ./install.sh
 ```
 
+`rssh`처럼 원하는 짧은 이름으로도 실행하려면 이름을 붙여 설치합니다. `sshdrop`도 그대로 쓸 수 있습니다.
+
+```
+powershell -ExecutionPolicy Bypass -File install.ps1 -Alias rssh   # Windows
+./install.sh --alias rssh                                          # Ubuntu / macOS
+```
+
 macOS 터미널에서는 Option 키를 Meta(Esc+)로 쓰도록 설정해야 단축키가 인식될 수 있습니다.
 
 ## SSH 키 등록 (서버마다 한 번)
