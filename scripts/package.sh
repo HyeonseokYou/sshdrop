@@ -30,7 +30,9 @@ for t in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   else
     cp scripts/install.sh "out/$name/"; chmod +x "out/$name/install.sh"
     # fixed owner and mode: never record who built it
-    tar -C out --owner=0 --group=0 --numeric-owner --mode=755 -czf "out/$name.tar.gz" "$name"
+    if tar --version | grep -q GNU; then own=(--owner=0 --group=0 --mode=755); else own=(--uid 0 --gid 0 --uname "" --gname ""); fi
+    tar -C out "${own[@]}" --numeric-owner -czf "out/$name.tar.gz" "$name"
   fi
 done
-cd out && sha256sum ./*.zip ./*.tar.gz > SHA256SUMS && cat SHA256SUMS
+sum=(sha256sum); command -v sha256sum >/dev/null || sum=(shasum -a 256) # macOS
+cd out && "${sum[@]}" ./*.zip ./*.tar.gz > SHA256SUMS && cat SHA256SUMS

@@ -66,7 +66,7 @@ func TestScreen(t *testing.T) {
 		s.Write([]byte(stream[cut:]))
 		got := b.String()
 		at := strings.Index(got, "<T>")
-		if at < 0 || strings.Replace(got, "<T>", "", 1) != stream || !s.paste {
+		if at < 0 || strings.Replace(got, "<T>", "", 1) != stream || !s.paste || s.lastTitle("x") != "title" {
 			t.Fatalf("cut %d: %q paste=%v", cut, got, s.paste)
 		}
 		for _, whole := range []string{"가", "빨", "\x1b[31m", "\x1b]8;;http://x\x1b\\", "\x1b]0;title\x07", "\x1b[?1049;2004h"} {
@@ -97,6 +97,7 @@ func TestSplitArgs(t *testing.T) {
 func TestSafeName(t *testing.T) {
 	for in, want := range map[string]string{
 		"보고서 최종 (1).pdf": "보고서_최종__1_.pdf", "a'b\"$(x)`;\n.txt": "a_b___x____.txt", "-rf": "-rf",
+		"\u1112\u1161\u11ab\u1100\u1173\u11af.pdf": "한글.pdf", // as macOS stores it
 	} {
 		if got := safeName(in); got != want {
 			t.Errorf("%q: %q", in, got)

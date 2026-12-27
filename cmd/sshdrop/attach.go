@@ -127,7 +127,7 @@ func (a *attach) show(msg string, d time.Duration, state, pct int) {
 	a.scr.inject(a.title)
 }
 
-// tick repeats the status, then clears a leftover progress ring.
+// tick repeats the status, then puts the title back and clears the progress ring.
 func (a *attach) tick() {
 	if a.title == "" {
 		return
@@ -137,7 +137,9 @@ func (a *attach) tick() {
 		return
 	}
 	a.title = ""
+	seq := "\x1b]0;" + a.scr.lastTitle(a.name) + "\x07"
 	if runtime.GOOS == "windows" {
-		a.scr.inject("\x1b]9;4;0;0\x07")
+		seq += "\x1b]9;4;0;0\x07"
 	}
+	a.scr.inject(seq)
 }

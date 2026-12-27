@@ -275,6 +275,16 @@ func attachTests(sshdrop, root string) bool {
 			_, e1 := os.Stat(old)
 			_, e2 := os.Stat(keep)
 			check("expired transfer removed, other folders kept", os.IsNotExist(e1) && e2 == nil, fmt.Sprint(e1, e2))
+			p.app("\x1b]0;my app\x07")
+			back := false
+			for i := 0; i < 400 && !back; i++ {
+				time.Sleep(25 * time.Millisecond)
+				o := p.screen()
+				back = strings.LastIndex(o, "]0;my app") > strings.LastIndex(o, "]0;[sshdrop]")
+			}
+			time.Sleep(time.Second)
+			o := p.screen()
+			check("tab title restored afterwards", back && strings.LastIndex(o, "]0;my app") > strings.LastIndex(o, "]0;[sshdrop]"), "title stays")
 		},
 		func() { // typing during the transfer holds the path back until Ctrl+Alt+I
 			h := newHost(root, "typing")

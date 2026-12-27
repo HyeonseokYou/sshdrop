@@ -18,7 +18,7 @@ sshdrop -p 2222 user@host
 
 ## 상태
 
-초기 버전입니다. Windows 10 x64와 Windows Terminal에서 실제 서버로 사용 중입니다. Linux는 WSL에서 자동 시험만 통과했고 데스크톱에서는 써보지 않았습니다. **macOS는 빌드만 확인했습니다.**
+초기 버전입니다. Windows 10 x64와 Windows Terminal에서 실제 서버로 사용 중입니다. Linux(WSL)와 macOS는 자동 전송 시험을 통과했지만 실사용 기록은 적습니다.
 
 ## 설치
 
@@ -43,7 +43,14 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -Alias rssh   # Windows
 ./install.sh --alias rssh                                          # Ubuntu / macOS
 ```
 
-macOS 터미널에서는 Option 키를 Meta(Esc+)로 쓰도록 설정해야 단축키가 인식될 수 있습니다.
+macOS에서는 Option 키가 Esc를 보내도록 설정해야 단축키가 인식됩니다.
+
+| 터미널 | 설정 |
+|---|---|
+| 터미널 | 설정 > 프로파일 > 키보드 > "Option 키를 Meta 키로 사용" |
+| iTerm2 | Settings > Profiles > Keys > Left Option key: **Esc+** ("Meta"가 아님) |
+| Ghostty | `macos-option-as-alt = true` |
+| kitty | `macos_option_as_alt yes` |
 
 ## SSH 키 등록 (서버마다 한 번)
 

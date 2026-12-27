@@ -18,7 +18,7 @@ It takes the same options as `ssh` and runs your system's OpenSSH, so your keys 
 
 ## Status
 
-Early version. Windows 10 x64 with Windows Terminal is used against real servers. Linux passes the automated tests under WSL, but has not been tried on a desktop. **macOS builds but has not been run yet.** Status messages are in Korean for now.
+Early version. Windows 10 x64 with Windows Terminal is used against real servers. Linux (under WSL) and macOS pass the automated transfer tests, but have seen little everyday use. Status messages are in Korean for now.
 
 ## Install
 
@@ -38,7 +38,14 @@ Linux and macOS:
 
 To also start it with a shorter name of your choice, such as `rssh`, add `-Alias rssh` on Windows or `--alias rssh` on Linux and macOS.
 
-On Linux and macOS your terminal may need Option or Alt set to act as Meta (Esc+).
+On macOS, Option must send Esc for the shortcuts to work:
+
+| Terminal | Setting |
+|---|---|
+| Terminal | Settings > Profiles > Keyboard > "Use Option as Meta key" |
+| iTerm2 | Settings > Profiles > Keys > Left Option key: **Esc+** (not "Meta") |
+| Ghostty | `macos-option-as-alt = true` |
+| kitty | `macos_option_as_alt yes` |
 
 ## Set up an SSH key, once per server
 

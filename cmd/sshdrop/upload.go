@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"golang.design/x/clipboard"
+	"golang.org/x/text/unicode/norm"
 )
 
 type source struct {
@@ -82,7 +83,7 @@ func fileSources(paths []string) ([]source, error) {
 	return out, nil
 }
 
-// safeName keeps letters of any language and digits, so the path needs no
+// safeName joins decomposed Hangul from macOS (NFD) into whole syllables. It keeps letters of any language and digits, so the path needs no
 // quoting in a prompt or a shell.
 func safeName(s string) string {
 	s = strings.Map(func(r rune) rune {
@@ -90,7 +91,7 @@ func safeName(s string) string {
 			return r
 		}
 		return '_'
-	}, s)
+	}, norm.NFC.String(s))
 	ext := path.Ext(s)
 	if len(ext) > 20 {
 		ext = ""

@@ -14,7 +14,9 @@ type screen struct {
 	st     byte // 0 text, 'e' after ESC, '[' in CSI, ']' in a string, '\\' ESC in a string
 	need   int  // continuation bytes missing from the current UTF-8 character
 	csi    []byte
-	paste  bool // remote app enabled bracketed paste
+	osc    []byte
+	title  string // last title the remote app set
+	paste  bool   // remote app enabled bracketed paste
 	queued string
 }
 
@@ -58,7 +60,7 @@ func (s *screen) track(c byte) {
 		case c == '[':
 			s.st, s.csi = '[', s.csi[:0]
 		case strings.IndexByte("]PX^_", c) >= 0:
-			s.st = ']'
+			s.st, s.osc = ']', append(s.osc[:0], c)
 		case c >= 0x20 && c < 0x30 || c == 0x1b: // intermediate byte, or restart
 		default:
 			s.st = 0
@@ -80,16 +82,35 @@ func (s *screen) track(c byte) {
 		}
 	case ']':
 		if c == 0x07 {
-			s.st = 0
+			s.endString()
 		} else if c == 0x1b {
 			s.st = '\\'
+		} else if len(s.osc) < 1024 {
+			s.osc = append(s.osc, c)
 		}
 	case '\\':
 		s.st = ']'
 		if c == '\\' {
-			s.st = 0
+			s.endString()
 		}
 	}
+}
+
+func (s *screen) endString() {
+	s.st = 0
+	if t := string(s.osc); strings.HasPrefix(t, "]0;") || strings.HasPrefix(t, "]2;") {
+		s.title = t[3:]
+	}
+}
+
+// lastTitle returns the title to put back after our status, or def.
+func (s *screen) lastTitle(def string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.title != "" {
+		return s.title
+	}
+	return def
 }
 
 // inject writes seq now, or right after the sequence in progress ends.
