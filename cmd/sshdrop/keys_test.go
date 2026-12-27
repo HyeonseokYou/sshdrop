@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -102,5 +104,31 @@ func TestSafeName(t *testing.T) {
 	}
 	if n := safeName(strings.Repeat("긴", 200) + ".pdf"); len(n) > 150 || !strings.HasSuffix(n, "긴.pdf") {
 		t.Errorf("long name: %d %q", len(n), n)
+	}
+}
+
+func TestLogHidesFileNames(t *testing.T) {
+	dir := t.TempDir()
+	_, missing := fileSources([]string{filepath.Join(dir, "secret.pdf")})
+	_, folder := fileSources([]string{dir})
+	server := explain("tar: 001-secret.pdf: something odd", errors.New("exit status 1"))
+	for _, err := range []error{missing, folder, server} {
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if l := logText(err); strings.Contains(l, "secret") || strings.Contains(l, filepath.Base(dir)) {
+			t.Errorf("log would contain a file name: %q", l)
+		}
+	}
+	if !strings.Contains(missing.Error(), "secret.pdf") {
+		t.Error("the user should see which file failed")
+	}
+}
+
+func TestSizeText(t *testing.T) {
+	for n, want := range map[int64]string{0: "0B", 999: "999B", 1000: "1.0KB", 1536: "1.5KB", 30 << 20: "30.0MB", 1023 << 20: "1.0GB", 250 << 20: "250MB", 5 << 30: "5.0GB"} {
+		if got := sizeText(n); got != want {
+			t.Errorf("%d: got %s want %s", n, got, want)
+		}
 	}
 }

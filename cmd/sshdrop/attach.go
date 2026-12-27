@@ -12,6 +12,7 @@ import (
 
 type result struct {
 	paths []string
+	size  int64
 	err   error
 }
 
@@ -69,21 +70,23 @@ func (a *attach) start() {
 			a.results <- result{err: err}
 			return
 		}
+		size := totalSize(files)
 		paths, err := upload(ctx, a.ssh, a.args, files, func(pct int) {
 			select { // drop updates rather than slow the transfer down
-			case a.progress <- fmt.Sprintf("%d %d", len(files), pct):
+			case a.progress <- fmt.Sprintf("%d %d %d", len(files), size, pct):
 			default:
 			}
 		})
-		a.results <- result{paths, err}
+		a.results <- result{paths, size, err}
 	}()
 }
 
 func (a *attach) onProgress(p string) {
 	var n, pct int
-	fmt.Sscan(p, &n, &pct)
+	var size int64
+	fmt.Sscan(p, &n, &size, &pct)
 	if a.cancel != nil {
-		a.show(fmt.Sprintf("%d개 전송 중 %d%% (취소 Ctrl+Alt+X)", n, pct), time.Hour, 1, pct)
+		a.show(fmt.Sprintf("%d개 %s 전송 중 %d%% (취소 Ctrl+Alt+X)", n, sizeText(size), pct), time.Hour, 1, pct)
 	}
 }
 
@@ -92,7 +95,7 @@ func (a *attach) finish(r result) []byte {
 	a.cancel()
 	a.cancel = nil
 	if r.err != nil {
-		log.Print("transfer failed: ", r.err)
+		log.Print("transfer failed: ", logText(r.err))
 		a.show("전송 안 됨: "+r.err.Error(), 10*time.Second, 2, 100)
 		return nil
 	}
@@ -100,10 +103,10 @@ func (a *attach) finish(r result) []byte {
 	text := strings.Join(r.paths, " ") + " "
 	if a.keys.Typed {
 		a.pending = text
-		a.show(fmt.Sprintf("%d개 전송 완료 - Ctrl+Alt+I 로 경로 넣기", len(r.paths)), 15*time.Second, 0, 0)
+		a.show(fmt.Sprintf("%d개 %s 전송 완료 - Ctrl+Alt+I 로 경로 넣기", len(r.paths), sizeText(r.size)), 15*time.Second, 0, 0)
 		return nil
 	}
-	a.show(fmt.Sprintf("%d개 전송 완료", len(r.paths)), 5*time.Second, 0, 0)
+	a.show(fmt.Sprintf("%d개 %s 전송 완료", len(r.paths), sizeText(r.size)), 5*time.Second, 0, 0)
 	return a.scr.pasted(text)
 }
 

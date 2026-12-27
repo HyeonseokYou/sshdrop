@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.design/x/clipboard"
@@ -43,16 +45,34 @@ func setDIB(t *testing.T, w, h int32) {
 	binary.LittleEndian.PutUint32(dib[8:], uint32(h))
 	binary.LittleEndian.PutUint16(dib[12:], 1)
 	binary.LittleEndian.PutUint16(dib[14:], 32)
+	setRaw(t, 8, dib) // CF_DIB
+}
+
+// setFiles stores a file list exactly as Explorer does. The clipboard library
+// would drop network paths while writing.
+func setFiles(t *testing.T, paths ...string) {
+	b := make([]byte, 20) // DROPFILES
+	b[0], b[16] = 20, 1   // offset of the list, wide characters
+	for _, p := range append(paths, "") {
+		for _, c := range append(utf16.Encode([]rune(p)), 0) {
+			b = binary.LittleEndian.AppendUint16(b, c)
+		}
+	}
+	setRaw(t, 15, b) // CF_HDROP
+}
+
+func setRaw(t *testing.T, format uintptr, data []byte) {
+	t.Helper()
 	k := windows.NewLazySystemDLL("kernel32.dll")
-	m, _, _ := k.NewProc("GlobalAlloc").Call(0x42, uintptr(len(dib)))
+	m, _, _ := k.NewProc("GlobalAlloc").Call(0x42, uintptr(len(data)))
 	p, _, _ := k.NewProc("GlobalLock").Call(m)
-	windows.WriteProcessMemory(windows.CurrentProcess(), p, &dib[0], uintptr(len(dib)), nil)
+	windows.WriteProcessMemory(windows.CurrentProcess(), p, &data[0], uintptr(len(data)), nil)
 	k.NewProc("GlobalUnlock").Call(m)
 	if r, _, err := user32.NewProc("OpenClipboard").Call(0); r == 0 {
 		t.Fatal(err)
 	}
 	user32.NewProc("EmptyClipboard").Call()
-	r, _, err := user32.NewProc("SetClipboardData").Call(8, m)
+	r, _, err := user32.NewProc("SetClipboardData").Call(format, m)
 	user32.NewProc("CloseClipboard").Call()
 	if r == 0 {
 		t.Fatal(err)
@@ -78,6 +98,16 @@ func TestClipboard(t *testing.T) {
 	clipboard.WriteFiles(context.Background(), []string{dir})
 	if _, err := readClipboard(); err == nil {
 		t.Fatal("a folder must be refused")
+	}
+	setFiles(t, a, b)
+	if src, err := readClipboard(); err != nil || len(src) != 2 {
+		t.Fatalf("Explorer format: %+v %v", src, err)
+	}
+	for _, list := range [][]string{{a, `\\nas\share\b.pdf`}, {`\\nas\share\b.pdf`}} {
+		setFiles(t, list...)
+		if src, err := readClipboard(); err == nil || !strings.Contains(err.Error(), "네트워크") {
+			t.Fatalf("%q must be refused as a network file: %d files, %v", list, len(src), err)
+		}
 	}
 	setDIB(t, 40, 20)
 	src, err = readClipboard()

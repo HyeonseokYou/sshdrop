@@ -30,6 +30,8 @@ type host struct {
 	deny  bool          // refuse every login after the first
 	cutAt int64         // drop the connection after this many uploaded bytes
 	delay time.Duration // per read, to make a transfer slow
+	path  string        // searched before the real tools
+	panes map[string]*pane
 	mu    sync.Mutex
 	n     int
 }
@@ -46,17 +48,18 @@ type pane struct {
 }
 
 func newHost(root, name string) *host {
-	h := &host{home: filepath.Join(root, name)}
+	h := &host{home: filepath.Join(root, name), panes: map[string]*pane{}}
 	os.MkdirAll(h.home, 0o700)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
 	}
 	h.l = l
+	go h.serve()
 	return h
 }
 
-func (h *host) serve(pn *pane) {
+func (h *host) serve() {
 	_, key, _ := ed25519.GenerateKey(nil)
 	signer, _ := ssh.NewSignerFromKey(key)
 	for {
@@ -77,6 +80,9 @@ func (h *host) serve(pn *pane) {
 			if err != nil {
 				return
 			}
+			h.mu.Lock()
+			pn := h.panes[conn.User()]
+			h.mu.Unlock()
 			go ssh.DiscardRequests(reqs)
 			for nc := range chans {
 				ch, rq, _ := nc.Accept()
@@ -132,7 +138,7 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 	if runtime.GOOS == "windows" {
 		home = "/" + strings.ToLower(home[:1]) + home[2:]
 	}
-	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+filepath.Dir(sh)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+h.path+filepath.Dir(sh)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cmd.Stdin = &limited{r: ch, h: h, kill: func() { conn.Close() }}
 	cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
 	code := uint32(0)
@@ -145,9 +151,12 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 
 func open(h *host, sshdrop string, files []string) *pane {
 	pn := &pane{h: h, up: make(chan struct{})}
-	go h.serve(pn)
+	h.mu.Lock()
+	user := fmt.Sprintf("pane%d", len(h.panes))
+	h.panes[user] = pn
+	h.mu.Unlock()
 	argv := []string{sshdrop, "-F", "none", "-p", fmt.Sprint(h.l.Addr().(*net.TCPAddr).Port), "-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile=" + os.DevNull, "-o", "GlobalKnownHostsFile=" + os.DevNull, "-o", "LogLevel=ERROR", "tester@127.0.0.1"}
+		"-o", "UserKnownHostsFile=" + os.DevNull, "-o", "GlobalKnownHostsFile=" + os.DevNull, "-o", "LogLevel=ERROR", user + "@127.0.0.1"}
 	envMu.Lock()
 	os.Setenv("SSHDROP_TEST_FILES", strings.Join(files, "|"))
 	p, err := ptyx.Start(argv, 100, 30)
@@ -194,7 +203,7 @@ func (p *pane) wait(get func() string, want string) bool {
 	return false
 }
 func (p *pane) app(s string) { p.ch.Write([]byte(s)); time.Sleep(200 * time.Millisecond) }
-func (p *pane) close()       { p.ch.Close(); p.p.Wait(); p.p.Close(); p.h.l.Close() }
+func (p *pane) close()       { p.ch.Close(); p.p.Wait(); p.p.Close() }
 
 const hotV, hotI, hotX = "\x1b[118;7u", "\x1b\x09", "\x1b\x18"
 
@@ -251,7 +260,7 @@ func attachTests(sshdrop, root string) bool {
 			same := len(d) == 1 && sum(pdf) == sum(d[0]+"/001-보고서_최종__1_.pdf") && sum(big) == sum(d[0]+"/002-영상.mp4") && sum(empty) == sum(d[0]+"/003-empty.txt")
 			check("contents identical on server", same, d)
 			check("no temporary folder left", len(h.list(".tmp-")) == 0, h.list(".tmp-"))
-			check("status shown in title", strings.Contains(p.screen(), "3개 전송 완료"), "no title")
+			check("status shown in title", strings.Contains(p.screen(), "3개 28.9MB 전송 완료"), "no title")
 			old := filepath.Join(h.home, ".sshdrop", "inbox", "r-old")
 			keep := filepath.Join(h.home, ".sshdrop", "inbox", "mine")
 			os.Mkdir(old, 0o700)
@@ -319,43 +328,16 @@ func attachTests(sshdrop, root string) bool {
 			time.Sleep(time.Second)
 			check("connection lost: no path, no partial result", got && p.typed() == "" && len(h.list("r-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
-		func() { // panes transferring at once must each get their own path
-			const n = 8
-			var wg sync.WaitGroup
-			bad := make([]string, n)
-			for i := range n {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					f := mk(fmt.Sprintf("pane%d.bin", i), 200_000+i)
-					h := newHost(root, fmt.Sprintf("host%d", i))
-					p := open(h, sshdrop, []string{f})
-					defer p.close()
-					for round := 1; round <= 5; round++ {
-						p.p.Write([]byte(hotV))
-						for k := 0; k < 600 && strings.Count(p.typed(), " ") < round; k++ {
-							time.Sleep(25 * time.Millisecond)
-						}
-						time.Sleep(50 * time.Millisecond)
-					}
-					got := strings.Fields(p.typed())
-					if len(got) != 5 || len(h.list("r-")) != 5 {
-						bad[i] = fmt.Sprintf("pane %d: %d paths %d folders", i, len(got), len(h.list("r-")))
-					}
-					for _, g := range got {
-						if !strings.Contains(g, fmt.Sprintf("/host%d/", i)) || !strings.HasSuffix(g, fmt.Sprintf("/001-pane%d.bin", i)) {
-							bad[i] = "WRONG PANE " + g
-						}
-					}
-					for _, d := range h.list("r-") {
-						if sum(f) != sum(filepath.Join(d, fmt.Sprintf("001-pane%d.bin", i))) {
-							bad[i] = "WRONG CONTENT " + d
-						}
-					}
-				}()
-			}
-			wg.Wait()
-			check("8 panes x 5 transfers at once: no misdelivery", strings.Join(bad, "") == "", bad)
+		func() {
+			h := newHost(root, "full")
+			h.path = filepath.Join(root, "fulltools") + string(os.PathListSeparator)
+			os.MkdirAll(filepath.Join(root, "fulltools"), 0o700)
+			os.WriteFile(filepath.Join(root, "fulltools", "tar"), []byte("#!/bin/sh\necho 'tar: x: Cannot write: No space left on device' >&2\nexit 2\n"), 0o700)
+			p := open(h, sshdrop, []string{big})
+			defer p.close()
+			p.p.Write([]byte(hotV))
+			got := p.wait(p.screen, "디스크가 가득")
+			check("server disk full: clear message, nothing left", got && p.typed() == "" && len(h.list("r-"))+len(h.list(".tmp-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
 	}
 	var wg sync.WaitGroup
@@ -364,5 +346,62 @@ func attachTests(sshdrop, root string) bool {
 		go func() { defer wg.Done(); c() }()
 	}
 	wg.Wait()
+	check(manyPanes(root, sshdrop, mk))
 	return ok
+}
+
+// manyPanes: 3 servers with 10 panes each, 4 transfers per pane. Every path must
+// reach the pane that asked for it, with that pane's own file behind it.
+func manyPanes(root, sshdrop string, mk func(string, int) string) (string, bool, any) {
+	const hosts, perHost, rounds = 3, 10, 4
+	hs := make([]*host, hosts)
+	for i := range hs {
+		hs[i] = newHost(root, fmt.Sprintf("server%d", i))
+	}
+	t0 := time.Now()
+	panes := make([]*pane, hosts*perHost)
+	files := make([]string, len(panes))
+	slots := make(chan struct{}, 6) // open and transfer a few at a time
+	each := func(f func(i int)) {
+		var wg sync.WaitGroup
+		for i := range panes {
+			wg.Add(1)
+			go func() { defer wg.Done(); slots <- struct{}{}; defer func() { <-slots }(); f(i) }()
+		}
+		wg.Wait()
+	}
+	each(func(i int) {
+		files[i] = mk(fmt.Sprintf("p%02d.bin", i), 100_000+i)
+		panes[i] = open(hs[i%hosts], sshdrop, []string{files[i]})
+	})
+	opened := time.Since(t0)
+	for round := 1; round <= rounds; round++ { // all 30 panes stay open throughout
+		each(func(i int) {
+			panes[i].p.Write([]byte(hotV))
+			for k := 0; k < 800 && strings.Count(panes[i].typed(), " ") < round; k++ {
+				time.Sleep(25 * time.Millisecond)
+			}
+		})
+	}
+	var bad []string
+	seen := map[string]bool{}
+	for i, p := range panes {
+		got := strings.Fields(p.typed())
+		if len(got) != rounds {
+			bad = append(bad, fmt.Sprintf("pane %d got %d paths", i, len(got)))
+		}
+		if strings.ContainsAny(p.typed(), "\r\n") {
+			bad = append(bad, "ENTER WAS SENT")
+		}
+		for _, g := range got {
+			_, rel, _ := strings.Cut(g, fmt.Sprintf("/server%d/", i%hosts))
+			local := filepath.Join(hs[i%hosts].home, filepath.FromSlash(rel))
+			if rel == "" || seen[g] || !strings.HasSuffix(g, fmt.Sprintf("/001-p%02d.bin", i)) || sum(local) != sum(files[i]) {
+				bad = append(bad, fmt.Sprintf("WRONG in pane %d: %s", i, g))
+			}
+			seen[g] = true
+		}
+	}
+	each(func(i int) { panes[i].close() })
+	return fmt.Sprintf("3 servers, 30 panes open, %d transfers: no misdelivery (open %.0fs, total %.0fs)", len(seen), opened.Seconds(), time.Since(t0).Seconds()), len(bad) == 0 && len(seen) == hosts*perHost*rounds, bad
 }

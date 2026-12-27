@@ -33,11 +33,25 @@ var readClipboard = func() ([]source, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	paths, err := clipboard.ReadFiles(ctx)
+	raw, err := clipboard.Read(ctx, clipboard.FmtFiles)
 	if err != nil && !errors.Is(err, clipboard.ErrNoData) {
 		return nil, fmt.Errorf("클립보드를 읽지 못했습니다: %w", err)
 	}
-	if len(paths) > 0 {
+	listed := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
+			listed++
+		}
+	}
+	if listed > 0 {
+		paths, err := clipboard.ReadFiles(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("클립보드를 읽지 못했습니다: %w", err)
+		}
+		// ReadFiles silently skips network paths. Never send only some of them.
+		if len(paths) != listed {
+			return nil, errors.New("네트워크 폴더의 파일은 보낼 수 없습니다. 먼저 내 PC로 복사하세요")
+		}
 		return fileSources(paths)
 	}
 	img, err := clipboard.Read(ctx, clipboard.FmtImage)
@@ -57,10 +71,10 @@ func fileSources(paths []string) ([]source, error) {
 	for i, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
-			return nil, fmt.Errorf("파일을 읽을 수 없습니다: %s", filepath.Base(p))
+			return nil, &fileError{"파일을 읽을 수 없습니다", filepath.Base(p)}
 		}
 		if !st.Mode().IsRegular() {
-			return nil, fmt.Errorf("폴더는 보낼 수 없습니다: %s", filepath.Base(p))
+			return nil, &fileError{"폴더는 보낼 수 없습니다", filepath.Base(p)}
 		}
 		out = append(out, source{fmt.Sprintf("%03d-%s", i+1, safeName(filepath.Base(p))), st.Size(),
 			func() (io.ReadCloser, error) { return os.Open(p) }})
@@ -169,7 +183,7 @@ func upload(ctx context.Context, ssh string, args []string, files []source, prog
 	if ctx.Err() != nil {
 		return nil, errors.New("취소했습니다")
 	}
-	var local *localError
+	var local *fileError
 	if errors.As(sendErr, &local) {
 		return nil, local
 	}
@@ -190,15 +204,50 @@ func upload(ctx context.Context, ssh string, args []string, files []source, prog
 	return nil, errors.New("서버가 완료를 확인해 주지 않았습니다")
 }
 
-type localError struct{ msg string }
+// fileError and serverError carry text that may name a file. The user sees it;
+// the log must not, so it goes through logText.
+type fileError struct{ msg, name string }
 
-func (e *localError) Error() string { return e.msg }
+func (e *fileError) Error() string { return e.msg + ": " + e.name }
+
+type serverError struct{ msg string }
+
+func (e *serverError) Error() string { return e.msg }
+
+func logText(err error) string {
+	var f *fileError
+	var s *serverError
+	switch {
+	case errors.As(err, &f):
+		return f.msg
+	case errors.As(err, &s):
+		return "unexpected message from the server"
+	}
+	return err.Error()
+}
+
+func totalSize(files []source) (n int64) {
+	for _, f := range files {
+		n += f.size
+	}
+	return
+}
+
+func sizeText(n int64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	v, u := float64(n), 0
+	for v >= 999.5 && u < len(units)-1 {
+		v /= 1024
+		u++
+	}
+	if u == 0 || v >= 99.95 {
+		return fmt.Sprintf("%.0f%s", v, units[u])
+	}
+	return fmt.Sprintf("%.1f%s", v, units[u])
+}
 
 func send(w io.Writer, files []source, progress func(int)) error {
-	var total, done int64
-	for _, f := range files {
-		total += f.size
-	}
+	total, done := totalSize(files), int64(0)
 	tw := tar.NewWriter(w)
 	var sums strings.Builder
 	last := -1
@@ -208,7 +257,7 @@ func send(w io.Writer, files []source, progress func(int)) error {
 		}
 		r, err := f.open()
 		if err != nil {
-			return &localError{"파일을 열 수 없습니다: " + f.name}
+			return &fileError{"파일을 열 수 없습니다", f.name}
 		}
 		h := sha256.New()
 		buf := make([]byte, 256*1024)
@@ -229,7 +278,7 @@ func send(w io.Writer, files []source, progress func(int)) error {
 			}
 			if err != nil && left > 0 {
 				r.Close()
-				return &localError{"전송 중에 파일이 바뀌었습니다: " + f.name}
+				return &fileError{"전송 중에 파일이 바뀌었습니다", f.name}
 			}
 		}
 		r.Close()
@@ -255,7 +304,7 @@ func explain(stderr string, err error) error {
 	}
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
 	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
-		return errors.New(l)
+		return &serverError{l}
 	}
 	return err
 }

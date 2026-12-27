@@ -37,6 +37,9 @@ func run() int {
 
 	// The log records events only, never typed text, output or file names.
 	logPath := filepath.Join(os.TempDir(), "sshdrop.log")
+	if st, err := os.Stat(logPath); err == nil && st.Size() > 1<<20 {
+		os.Truncate(logPath, 0) // other windows append, so they keep working
+	}
 	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		defer f.Close()
 		log.SetOutput(f)

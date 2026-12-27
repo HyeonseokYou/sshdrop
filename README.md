@@ -61,12 +61,12 @@ Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>
 - Uploads older than 7 days are deleted the next time you send something. Copy anything you want to keep.
 - See the space used: `du -sh ~/.sshdrop/inbox`
 - Empty it: `rm -rf ~/.sshdrop/inbox/r-*`
-- Folders cannot be sent. Spaces and special characters in file names become `_`.
+- Folders and files on network shares cannot be sent; copy those to your PC first. Spaces and special characters in file names become `_`.
 - If you `ssh` onward from the server, files still go to the **first** server.
 
 The server needs `sh`, `tar`, `find` and `sha256sum` or `shasum`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
 
-A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see.
+A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see, or file names, and is cleared when it passes 1 MB.
 
 ## Development
 
