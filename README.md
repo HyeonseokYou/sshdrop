@@ -49,6 +49,7 @@ On macOS, Option must send Esc for the shortcuts to work:
 | iTerm2 | Settings > Profiles > Keys > Left Option key: **Esc+** (not "Meta") |
 | Ghostty | `macos-option-as-alt = true` |
 | kitty | `macos_option_as_alt yes` |
+| VS Code | `"terminal.integrated.macOptionIsMeta": true` |
 
 ## Set up an SSH key, once per server
 
@@ -82,6 +83,8 @@ A small log, `sshdrop.log`, is kept in your temp folder. It records the server y
 go test ./cmd/sshdrop
 bash scripts/package.sh   # archives for every OS, in out/
 ```
+
+`SSHDROP_TEST_CLIPBOARD=1` also runs the macOS clipboard test, which overwrites your clipboard.
 
 On Windows, `conpty.dll` and `OpenConsole.exe` must sit next to `sshdrop.exe` (`sh scripts/conpty.sh <folder>`). The ConPTY built into Windows 10 drops some keys and mouse input.
 

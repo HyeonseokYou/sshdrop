@@ -52,6 +52,7 @@ macOS에서는 Option 키가 Esc를 보내도록 설정해야 단축키가 인�
 | iTerm2 | Settings > Profiles > Keys > Left Option key: **Esc+** ("Meta"가 아님) |
 | Ghostty | `macos-option-as-alt = true` |
 | kitty | `macos_option_as_alt yes` |
+| VS Code | `"terminal.integrated.macOptionIsMeta": true` |
 
 ## SSH 키 등록 (서버마다 한 번)
 
@@ -84,6 +85,8 @@ sshdrop setup -p 2222 user@host
 go test ./cmd/sshdrop        # 단위 시험
 bash scripts/package.sh   # 모든 OS용 배포 파일을 out/에 생성
 ```
+
+`SSHDROP_TEST_CLIPBOARD=1`을 설정하면 macOS 클립보드 시험도 실행하며, 클립보드 내용을 덮어씁니다.
 
 Windows에서는 `sshdrop.exe` 옆에 `conpty.dll`과 `OpenConsole.exe`가 있어야 합니다(`sh scripts/conpty.sh <폴더>`). Windows 10에 내장된 ConPTY는 일부 키와 마우스 신호를 버리기 때문입니다.
 
