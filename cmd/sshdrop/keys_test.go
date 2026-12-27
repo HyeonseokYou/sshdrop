@@ -148,7 +148,10 @@ func TestPasteHold(t *testing.T) {
 	} {
 		for cut := 0; cut <= len(c.in); cut++ {
 			drops := ""
-			f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string) bool {
+			f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string, marked bool) bool {
+				if !marked {
+					t.Errorf("%q cut=%d: not marked", c.in, cut)
+				}
 				if s == file {
 					drops += s
 				}
@@ -162,12 +165,19 @@ func TestPasteHold(t *testing.T) {
 	}
 	// without bracketed paste
 	hit := ""
-	f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string) bool { hit = s; return s == file }}
+	f := Filter{On: func(byte, string) ([]byte, bool) { return nil, false }, OnPaste: func(s string, marked bool) bool { hit = s; return s == file && !marked }}
 	if out := string(f.Feed([]byte(file))) + string(f.Flush()); out != "" || hit != file || f.Typed {
 		t.Errorf("raw drop: out=%q hit=%q typed=%v", out, hit, f.Typed)
 	}
 	if out := string(f.Feed([]byte(file+"x"))) + string(f.Flush()); out != file+"x" || !f.Typed {
 		t.Errorf("raw paste: out=%q", out)
+	}
+	for next, sent := range map[string]bool{"\r": false, "\x1b[13;28;13;1;0;1_": false, "\x1b[13u": false, "x": false, "\x1b[I": true, "\x1b[<0;1;1m": true} {
+		hit = ""
+		out := string(f.Feed([]byte(file))) + string(f.Feed([]byte(next))) + string(f.Flush())
+		if sent && out != next || !sent && out != file+next {
+			t.Errorf("path followed by %q: out=%q", next, out)
+		}
 	}
 	big := "\x1b[200~" + file + strings.Repeat("y", 100_000) + "\x1b[201~"
 	if out := string(f.Feed([]byte(big))); out != big {

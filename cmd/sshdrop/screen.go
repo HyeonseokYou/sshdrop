@@ -124,6 +124,13 @@ func (s *screen) inject(seq string) {
 	}
 }
 
+// wantsMarks reports whether the remote app enabled bracketed paste.
+func (s *screen) wantsMarks() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paste
+}
+
 // pasted wraps text the way the terminal would for the remote app right now.
 func (s *screen) pasted(text string) []byte {
 	s.mu.Lock()

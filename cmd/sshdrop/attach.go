@@ -62,7 +62,12 @@ func (a *attach) onKey(key byte, enc string) ([]byte, bool) {
 }
 
 // onPaste takes over text that is really a file dropped on the window.
-func (a *attach) onPaste(text string) bool {
+func (a *attach) onPaste(text string, marked bool) bool {
+	// Windows Terminal marks drops like pastes when the remote app asks for it.
+	// Unmarked text then comes from a tool that types for the user.
+	if onWindows && !marked && a.scr.wantsMarks() {
+		return false
+	}
 	read := findDrop(text)
 	if read == nil {
 		return false

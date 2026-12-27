@@ -408,6 +408,25 @@ func attachTests(sshdrop, root string) bool {
 			time.Sleep(time.Second)
 			check("pasting a path as text sends nothing", p.typed() == "\x1b[200~"+quote(pdf)+"\x1b[201~" && len(h.list("r-")) == 0, fmt.Sprintf("%q", p.typed()))
 		},
+		func() { // lists of paths and commands must reach the remote app as text
+			h := newHost(root, "text")
+			p := open(h, sshdrop, nil, "SSHDROP_TEST_TEXT="+pdf+"\n"+empty, "SSHDROP_TEST_DUMP="+filepath.Join(root, "text-dump.txt"))
+			defer p.close()
+			raw := empty + "\r" // a tool types a command and Enter
+			p.p.Write([]byte(raw))
+			p.wait(p.typed, "\r")
+			p.app("\x1b[?2004h")
+			list := "\x1b[200~" + pdf + "\r" + empty + "\x1b[201~" // the terminal turned LF into CR
+			p.p.Write([]byte(list))
+			p.wait(p.typed, "\x1b[201~")
+			want := raw + list
+			if runtime.GOOS == "windows" { // no Enter, but the app asked for marks and there are none
+				p.p.Write([]byte(empty))
+				want += empty
+			}
+			time.Sleep(1500 * time.Millisecond)
+			check("pasted list and typed command: nothing sent", p.typed() == want && len(h.list("r-")) == 0, fmt.Sprintf("%q %v", p.typed(), h.list("r-")))
+		},
 		func() { // Ctrl+C on files, Ctrl+V in the terminal: it types the first path only
 			h := newHost(root, "pastefiles")
 			p := open(h, sshdrop, []string{pdf, empty})

@@ -17,7 +17,7 @@ sshdrop -p 2222 user@host
 
 It takes the same options as `ssh` and runs your system's OpenSSH, so your keys and `~/.ssh/config` keep working. Each window sends only to the server it is connected to. Progress and errors appear in the tab title. It never presses Enter for you.
 
-A terminal types the path of a dropped file, and sshdrop acts on that. A path you paste as text is still typed as text.
+A terminal types the path of a dropped file, and sshdrop acts on that. Paths you paste as text, one or many, are typed as text and nothing is sent. A tool that types text for you, such as a snippet manager, can look like a drop if it enters nothing but the path of an existing file; `Ctrl+Alt+X` cancels.
 
 ## Status
 

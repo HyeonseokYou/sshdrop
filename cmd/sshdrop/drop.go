@@ -49,7 +49,7 @@ func splitPaths(text string, windows bool) (out []string, ok bool) {
 			}
 		case r == '"' || !windows && r == '\'':
 			quote, inWord = r, true
-		case r == ' ' || r == '\r' || r == '\n':
+		case r == ' ':
 			if inWord {
 				out = append(out, cur.String())
 				cur.Reset()
@@ -114,6 +114,15 @@ var clipboardText = func(ctx context.Context) (string, error) {
 	return string(b), err
 }
 
+// primaryText is what a middle click pastes on Linux; empty elsewhere.
+var primaryText = func(ctx context.Context) (string, error) {
+	b, err := clipboard.Read(ctx, clipboard.FmtText, clipboard.FromPrimary())
+	if errors.Is(err, clipboard.ErrNoData) || errors.Is(err, clipboard.ErrUnsupported) {
+		return "", nil
+	}
+	return string(b), err
+}
+
 func errNetwork() error {
 	return errors.New(tr("네트워크 폴더의 파일은 보낼 수 없습니다. 먼저 내 PC로 복사하세요", "files on network shares cannot be sent; copy them to this PC first"))
 }
@@ -122,8 +131,12 @@ type reader func(context.Context) (*batch, error)
 
 // findDrop decides whether pasted text is really a file dropped on the window.
 // Text alone must never start a transfer: if the clipboard holds this very
-// text, the user pasted it and gets it typed as usual.
+// text, the user pasted it and gets it typed as usual. Terminals put spaces
+// between dropped paths, so text with a line break is a pasted list or a command.
 func findDrop(text string) reader {
+	if strings.ContainsAny(text, "\r\n") {
+		return nil
+	}
 	text = strings.TrimSpace(text)
 	if !pathLike(text) {
 		return nil
@@ -138,12 +151,20 @@ func findDrop(text string) reader {
 	}
 }
 
+// sameText ignores spacing, because terminals change line breaks and tabs in
+// what they paste.
+func sameText(a, b string) bool {
+	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
+}
+
 func checkDrop(text string) reader {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	clip, err := clipboardText(ctx)
-	if err != nil || strings.TrimSpace(clip) == text {
-		return nil
+	for _, get := range []func(context.Context) (string, error){clipboardText, primaryText} {
+		pasted, err := get(ctx)
+		if err != nil || sameText(pasted, text) {
+			return nil
+		}
 	}
 	// Files copied in a file manager and pasted: Windows Terminal types only
 	// the first path, without quotes. Send all of them.

@@ -17,7 +17,8 @@ type Filter struct {
 	Typed bool
 
 	// OnPaste sees pasted text that looks like a file path. True swallows it.
-	OnPaste func(text string) bool
+	// marked says whether the terminal marked it as a paste.
+	OnPaste func(text string, marked bool) bool
 
 	grab  int    // 0 no, 1 inside a bracketed paste, 2 a paste without brackets
 	held  []byte // the paste so far
@@ -35,7 +36,9 @@ func (f *Filter) Wait() time.Duration {
 	switch {
 	case f.grab == 1:
 		return 500 * time.Millisecond
-	case f.grab == 2 || len(f.pend) > 0:
+	case f.grab == 2: // long enough to see an Enter that belongs to the text
+		return 100 * time.Millisecond
+	case len(f.pend) > 0:
 		return 30 * time.Millisecond
 	}
 	return 0
@@ -52,7 +55,19 @@ func (f *Filter) Feed(in []byte) (out []byte) {
 		return
 	}
 	if f.grab == 2 {
-		out = f.endRaw()
+		// A key right behind the text means a tool is typing. Focus and mouse
+		// reports, on the other hand, are normal after a drop.
+		held, typed := f.held, f.Typed
+		f.grab, f.held, f.Typed = 0, nil, false
+		rest := f.Feed(in)
+		if !f.Typed {
+			f.Typed = typed
+			if f.OnPaste(string(held), false) {
+				return rest
+			}
+			f.Typed = true
+		}
+		return append(held, rest...)
 	}
 	b := append(f.pend, in...)
 	f.pend = nil
@@ -114,7 +129,7 @@ func (f *Filter) Feed(in []byte) (out []byte) {
 		} else if seq == "201~" {
 			f.paste = false
 			if f.grab == 1 {
-				if f.OnPaste(string(f.held)) {
+				if f.OnPaste(string(f.held), true) {
 					f.grab, f.held = 0, nil
 					continue
 				}
@@ -147,7 +162,7 @@ func (f *Filter) release() (out []byte) {
 }
 
 func (f *Filter) endRaw() []byte {
-	if f.OnPaste(string(f.held)) {
+	if f.OnPaste(string(f.held), false) {
 		f.grab, f.held = 0, nil
 		return nil
 	}
