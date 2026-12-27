@@ -1,0 +1,12 @@
+# 내부 문서와 대화·작업 기록은 올리지 않는다
+/docs/
+/.omc/
+/.claude/
+/CLAUDE.md
+*.log
+.env*
+id_*
+*.pem
+# 빌드 결과
+/dist/
+/out/
