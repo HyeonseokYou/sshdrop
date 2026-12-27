@@ -1,5 +1,6 @@
-// sshdrop runs ssh in a pseudo terminal and adds one thing: Ctrl+Alt+V sends the
-// files or image on the clipboard to the same server and types their path.
+// sshdrop runs ssh in a pseudo terminal and adds one thing: files dropped
+// on the window, or on the clipboard when Ctrl+Alt+V is pressed, are sent to the
+// same server and their path is typed.
 package main
 
 import (
@@ -117,7 +118,7 @@ func run() int {
 			}
 		}
 	}()
-	go func() { // ponytail: polling works on all three OSes; SIGWINCH if 200ms lag matters
+	go func() { // polling works the same way on every OS
 		for range time.Tick(200 * time.Millisecond) {
 			if nw, nh, err := term.GetSize(outFd); err == nil && (nw != w || nh != h) {
 				w, h = nw, nh

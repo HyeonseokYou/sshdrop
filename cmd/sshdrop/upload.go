@@ -149,8 +149,9 @@ func (b *batch) size() (n int64) {
 	return
 }
 
-// safeName joins decomposed Hangul from macOS (NFD) into whole syllables. It keeps letters of any language and digits, so the path needs no
-// quoting in a prompt or a shell.
+// safeName keeps letters of any language and digits, so the path needs no
+// quoting in a prompt or a shell. It also joins decomposed Hangul from macOS
+// (NFD) into whole syllables.
 func safeName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || strings.ContainsRune("._-", r) {

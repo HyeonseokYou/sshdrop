@@ -237,7 +237,7 @@ func (p *pane) close()       { p.ch.Close(); p.p.Wait(); p.p.Close() }
 
 const hotV, hotI, hotX = "\x1b[118;7u", "\x1b\x09", "\x1b\x18"
 
-// finished lists completed transfer folders, partial the unfinished ones.
+// list returns the transfer folders whose name starts with prefix.
 func (h *host) list(prefix string) []string {
 	m, _ := filepath.Glob(filepath.Join(h.home, ".sshdrop", "inbox", prefix+"*"))
 	return m
@@ -489,7 +489,7 @@ func quote(p string) string {
 // setupTest registers a throwaway key on a server that first asks for a password.
 func setupTest(root, sshdrop string, check func(string, bool, any)) {
 	h := newHost(root, "setup")
-	h.password = "pw-한글1!"
+	h.password = "not-a-real-password"
 	dir, err := os.MkdirTemp(map[bool]string{false: "/tmp"}[runtime.GOOS == "windows"], "sshdrop-test-") // ssh insists on a private folder
 	if err != nil {
 		panic(err)
