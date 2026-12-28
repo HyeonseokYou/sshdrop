@@ -72,4 +72,6 @@ var downloadDir = func() (string, error) {
 	return home + "/Downloads", err
 }
 
-var popup = func(string) {} // the title has to do
+// The title has to do.
+var popup = func(string) {}
+var popupAsk = func(string, func(bool)) {}

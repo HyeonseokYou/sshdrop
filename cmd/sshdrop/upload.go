@@ -215,8 +215,14 @@ func splitArgs(args []string) (opts []string, dest string) {
 
 // The server unpacks into a hidden folder, verifies every checksum, and only
 // then renames it. A cut connection leaves nothing behind. No single quotes.
+// Folders are deleted after 7 days, or after N if the name ends in -kN, so that
+// PCs with other settings do not delete them early.
 const script = `umask 077; set -e; b="${HOME:?}/.sshdrop/inbox"; mkdir -p "$b"
-find "$b" -mindepth 1 -maxdepth 1 -type d \( -name "r-*" -o -name ".tmp-*" \) -mtime +6 -exec rm -rf {} + || :
+find "$b" -mindepth 1 -maxdepth 1 -type d \( -name "r-*" ! -name "r-*-k*" -o -name ".tmp-*" \) -mtime +6 -exec rm -rf {} + || :
+for f in "$b"/r-*-k*; do n=${f##*-k}; case "$n" in ""|0|*[!0-9]*) continue;; esac
+find "$f" -maxdepth 0 -type d -mtime +$((n - 1)) -exec rm -rf {} + 2>/dev/null || :; done
+free=$(df -Pk "$b" 2>/dev/null | tail -n 1 | { read -r a b c d e; echo "$d"; })
+case "$free" in ""|*[!0-9]*) ;; *) if test "$free" -lt NEED; then echo "SSHDROP-FULL $free" >&2; exit 4; fi;; esac
 t=$(mktemp -d "$b/.tmp-XXXXXX"); trap "rm -rf \"$t\"" EXIT; trap "exit 1" HUP INT TERM
 cd "$t"; tar -xf -
 test -f SHA256SUMS
@@ -240,11 +246,15 @@ func remoteCommand(ctx context.Context, ssh string, shared, args []string, scrip
 // upload streams a batch over a separate, non-interactive ssh connection and
 // returns the absolute paths on the server. shared holds extra ssh options that
 // reuse the connection of the terminal session, where that is possible.
-func upload(ctx context.Context, ssh string, shared, args []string, b *batch, progress func(pct int)) ([]string, error) {
+func upload(ctx context.Context, ssh string, shared, args []string, b *batch, keepDays int, progress func(pct int)) ([]string, error) {
 	var rnd [4]byte
 	rand.Read(rnd[:])
 	id := fmt.Sprintf("r-%s-%x", time.Now().Format("20060102-150405"), rnd)
-	cmd := remoteCommand(ctx, ssh, shared, args, strings.ReplaceAll(script, "ID", id))
+	if keepDays != defaults.keepDays {
+		id += fmt.Sprintf("-k%d", keepDays)
+	}
+	need := b.size()/1024 + int64(len(b.files))*4 // blocks are rounded up
+	cmd := remoteCommand(ctx, ssh, shared, args, strings.NewReplacer("ID", id, "NEED", fmt.Sprint(need)).Replace(script))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	in, err := cmd.StdinPipe()
@@ -267,6 +277,11 @@ func upload(ctx context.Context, ssh string, shared, args []string, b *batch, pr
 	var local *fileError
 	if errors.As(sendErr, &local) {
 		return nil, local
+	}
+	if _, l, ok := strings.Cut(stderr.String(), "SSHDROP-FULL "); ok {
+		var free int64
+		fmt.Sscan(l, &free)
+		return nil, fmt.Errorf(tr("서버 공간이 부족합니다. 필요 %s, 남은 공간 %s", "not enough space on the server: %s needed, %s free"), sizeText(b.size()), sizeText(free*1024))
 	}
 	if waitErr != nil || sendErr != nil {
 		return nil, explain(stderr.String(), errors.Join(waitErr, sendErr))

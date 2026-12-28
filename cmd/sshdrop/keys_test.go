@@ -221,3 +221,36 @@ func TestCollectFolder(t *testing.T) {
 		t.Error("cancel ignored")
 	}
 }
+
+func TestConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "new", "config")
+	old := configPath
+	configPath = func() (string, error) { return p, nil }
+	defer func() { configPath = old }()
+	if c := loadConfig(); c != defaults {
+		t.Errorf("without a file: %+v", c)
+	}
+	if configCommand([]string{"ask-above", "5GB"}) != 0 || configCommand([]string{"keep-days", "30"}) != 0 {
+		t.Fatal("cannot change settings")
+	}
+	if c := loadConfig(); c != (config{5 << 30, 30}) {
+		t.Errorf("after changing: %+v", c)
+	}
+	for _, bad := range [][]string{{"ask-above", "lots"}, {"ask-above", "-1GB"}, {"ask-above", "9999999999TB"}, {"keep-days", "-1"}, {"keep-days", "7; rm"}, {"colour", "red"}, {"ask-above"}} {
+		if configCommand(bad) == 0 {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if c := loadConfig(); c != (config{5 << 30, 30}) {
+		t.Errorf("a refused value changed something: %+v", c)
+	}
+	os.WriteFile(p, []byte("ask-above=nonsense\r\nkeep-days = 0\r\n"), 0o600)
+	if c := loadConfig(); c != (config{defaults.askAbove, 0}) {
+		t.Errorf("edited by hand: %+v", c)
+	}
+	for in, want := range map[string]int64{"0": 0, "500MB": 500 << 20, "1.5gb": 3 << 29, "2 G": 2 << 30, "2147483648B": 2 << 30} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("%s: %d %v", in, got, err)
+		}
+	}
+}

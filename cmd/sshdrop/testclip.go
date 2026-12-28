@@ -19,6 +19,8 @@ func init() {
 	}
 	clipboardText = func(context.Context) (string, error) { return os.Getenv("SSHDROP_TEST_TEXT"), nil }
 	primaryText = func(context.Context) (string, error) { return "", nil }
+	configPath = func() (string, error) { return os.Getenv("SSHDROP_TEST_CONFIG"), nil }
+	popupAsk = func(string, func(bool)) {}
 	popup = func(string) {} // never on the desktop of whoever runs the tests
 	downloadDir = func() (string, error) { return os.Getenv("SSHDROP_TEST_DOWNLOADS"), nil }
 	if p := os.Getenv("SSHDROP_TEST_DUMP"); p != "" {

@@ -82,7 +82,7 @@ On Ubuntu, GNOME may use `Ctrl+Alt+D` to show the desktop. Turn that off under S
 
 Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>-<random>/`. Only your account can read it.
 
-- Uploads older than 7 days are deleted the next time you send something. Copy anything you want to keep.
+- Uploads older than 7 days are deleted the next time you send something. Copy anything you want to keep, or change the time (see Settings).
 - See the space used: `du -sh ~/.sshdrop/inbox`
 - Empty it: `rm -rf ~/.sshdrop/inbox/r-*`
 - Folders are sent whole, up to 10,000 files, including hidden files such as `.env` and `.git`. Links to other folders are left out, and the title says how many.
@@ -93,6 +93,18 @@ Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>
 The server needs `sh`, `tar`, `find` and `sha256sum` or `shasum`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
 
 A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see, or file names, and is cleared when it passes 1 MB.
+
+## Size limits and settings
+
+There is no size limit in either direction. One transfer can hold up to 10,000 files and folders; send a ZIP for more. Free space on the server is checked before sending.
+
+```
+sshdrop config                    show the settings
+sshdrop config ask-above 5GB      ask before sending more than this (default 2GB, 0 never asks)
+sshdrop config keep-days 30       how long sent files stay on the server (default 7, 0 for good)
+```
+
+Changes also apply to windows that are already open. The time is recorded with each upload, so another computer with another setting does not delete it early (from v0.5.0; older versions delete everything after 7 days).
 
 ## Development
 

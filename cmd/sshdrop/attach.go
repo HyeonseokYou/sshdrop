@@ -30,6 +30,9 @@ type attach struct {
 
 	results  chan result
 	progress chan progress
+	asks     chan string
+	answer   chan bool // where the running transfer waits for a yes
+	asking   bool
 	cancel   context.CancelFunc // non-nil while a transfer runs
 	pending  string             // uploaded path waiting for Ctrl+Alt+I
 
@@ -43,6 +46,10 @@ func (a *attach) onKey(key byte, enc string) ([]byte, bool) {
 	case 'v':
 		if a.cancel == nil {
 			a.start(readClipboard)
+		} else if a.asking {
+			a.asking = false
+			a.keys.Typed = false
+			a.reply(a.answer, true)
 		}
 		return nil, true
 	case 'd':
@@ -85,9 +92,33 @@ func (a *attach) onPaste(text string, marked bool) bool {
 	return true
 }
 
+// ask shows a question about the running transfer: yes is Ctrl+Alt+V again, or
+// the button of a message box on Windows.
+func (a *attach) ask(question string) {
+	if a.cancel == nil {
+		return
+	}
+	a.asking = true
+	a.show(question+tr(" 보내기 Ctrl+Alt+V, 취소 Ctrl+Alt+X", " yes: Ctrl+Alt+V, no: Ctrl+Alt+X"), time.Hour, 3, 0)
+	answer := a.answer
+	popupAsk(question, func(yes bool) { a.reply(answer, yes) })
+}
+
+// reply never blocks: the first answer counts, and a box may be closed late.
+func (a *attach) reply(answer chan bool, yes bool) {
+	select {
+	case answer <- yes:
+	default:
+	}
+}
+
 func (a *attach) start(read reader) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
+	a.asking = false
+	answer := make(chan bool, 1)
+	a.answer = answer
+	conf := loadConfig()
 	a.keys.Typed = false
 	a.show(tr("파일 확인 중", "reading files"), time.Hour, 3, 0)
 	go func() {
@@ -100,7 +131,22 @@ func (a *attach) start(read reader) {
 			return
 		}
 		what := fmt.Sprintf(tr("%d개 %s", "%d files, %s"), b.count(), sizeText(b.size()))
-		paths, err := upload(ctx, a.ssh, a.conn, a.args, b, func(pct int) {
+		if conf.askAbove > 0 && b.size() > conf.askAbove {
+			yes := false
+			select {
+			case a.asks <- fmt.Sprintf(tr("%s에 %s을(를) 보낼까요?", "Send to %s: %s?"), a.name, what):
+				select {
+				case yes = <-answer:
+				case <-ctx.Done():
+				}
+			case <-ctx.Done():
+			}
+			if !yes {
+				a.results <- result{err: errors.New(tr("취소했습니다", "cancelled"))}
+				return
+			}
+		}
+		paths, err := upload(ctx, a.ssh, a.conn, a.args, b, conf.keepDays, func(pct int) {
 			select { // drop updates rather than slow the transfer down
 			case a.progress <- progress{what, pct}:
 			default:
@@ -154,6 +200,7 @@ type progress struct {
 }
 
 func (a *attach) onProgress(p progress) {
+	a.asking = false
 	if a.cancel != nil && p.pct < 0 {
 		a.show(fmt.Sprintf(tr("%s 받는 중 (취소 Ctrl+Alt+X)", "receiving, %s so far (cancel: Ctrl+Alt+X)"), p.what), time.Hour, 3, 0)
 	} else if a.cancel != nil {
@@ -164,7 +211,7 @@ func (a *attach) onProgress(p progress) {
 // finish returns bytes to type into the pane. It never contains Enter.
 func (a *attach) finish(r result) []byte {
 	a.cancel()
-	a.cancel = nil
+	a.cancel, a.asking = nil, false
 	if r.err != nil {
 		log.Print("transfer failed: ", logText(r.err))
 		msg := tr("전송 안 됨: ", "not sent: ")

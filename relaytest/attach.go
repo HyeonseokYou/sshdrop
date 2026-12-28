@@ -202,6 +202,7 @@ func open(h *host, sshdrop string, files []string, env ...string) *pane {
 	os.Setenv("SSHDROP_LANG", "ko")
 	os.Setenv("SSHDROP_TEST_TEXT", "")
 	os.Setenv("SSHDROP_TEST_DUMP", "")
+	os.Setenv("SSHDROP_TEST_CONFIG", "")
 	for _, e := range env {
 		k, v, _ := strings.Cut(e, "=")
 		os.Setenv(k, v)
@@ -493,6 +494,57 @@ func attachTests(sshdrop, root string) bool {
 		},
 		func() { setupTest(root, sshdrop, check) },
 		func() { receiveTests(root, sshdrop, big, check) },
+		func() { // large transfers need a yes; settings apply to open windows
+			h := newHost(root, "ask")
+			conf := filepath.Join(root, "ask.conf")
+			os.WriteFile(conf, []byte("ask-above=1MB\nkeep-days=30\n"), 0o600)
+			p := open(h, sshdrop, []string{big}, "SSHDROP_TEST_CONFIG="+conf)
+			defer p.close()
+			p.p.Write([]byte(hotV))
+			asked := p.wait(p.screen, "보낼까요?")
+			time.Sleep(700 * time.Millisecond)
+			none := len(h.list("r-"))+len(h.list(".tmp-")) == 0
+			p.p.Write([]byte(hotX))
+			no := p.wait(p.screen, "취소했습니다")
+			check("large transfer: asked, nothing sent before or after no", asked && none && no && p.typed() == "" && len(h.list("r-")) == 0, fmt.Sprint(asked, none, no, h.list("*")))
+			mark := len(p.screen())
+			p.p.Write([]byte(hotV))
+			p.wait(func() string { return p.screen()[mark:] }, "보낼까요?")
+			p.p.Write([]byte(hotV))
+			got := p.wait(p.typed, "001-영상.mp4 ")
+			d := h.list("r-")
+			check("large transfer: sent after yes, kept for 30 days", got && len(d) == 1 && strings.HasSuffix(d[0], "-k30") && sum(d[0]+"/001-영상.mp4") == sum(big), d)
+			for name, days := range map[string]int{"r-a-k30": 20, "r-b-k30": 31, "r-c-k3": 5, "r-d-k0": 900, "r-e": 9, "r-f": 3} {
+				f := filepath.Join(h.home, ".sshdrop", "inbox", name)
+				os.Mkdir(f, 0o700)
+				at := time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour)
+				os.Chtimes(f, at, at)
+			}
+			os.WriteFile(conf, []byte("ask-above=0\n"), 0o600)
+			before := p.typed()
+			p.p.Write([]byte(hotV)) // no question now
+			p.wait(func() string { return p.typed()[len(before):] }, "001-영상.mp4 ")
+			var left []string
+			for _, f := range h.list("r-") {
+				if n := filepath.Base(f); !strings.HasPrefix(n, "r-2") {
+					left = append(left, n)
+				}
+			}
+			check("each folder is deleted after its own time", strings.Join(left, " ") == "r-a-k30 r-d-k0 r-f" && len(h.list("r-2")) == 2, h.list("r-"))
+		},
+		func() {
+			h := newHost(root, "space")
+			tools := filepath.Join(root, "spacetools")
+			os.MkdirAll(tools, 0o700)
+			os.WriteFile(filepath.Join(tools, "df"), []byte("#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/x 9000 8000 1000 90% /\n"), 0o700)
+			h.path = tools + string(os.PathListSeparator)
+			p := open(h, sshdrop, []string{big})
+			defer p.close()
+			t0 := time.Now()
+			p.p.Write([]byte(hotV))
+			got := p.wait(p.screen, "서버 공간이 부족합니다. 필요 28.6MB, 남은 공간 1.0MB")
+			check("not enough space: told before sending", got && time.Since(t0) < 5*time.Second && p.typed() == "" && len(h.list("r-"))+len(h.list(".tmp-")) == 0, h.list("*"))
+		},
 		func() {
 			h := newHost(root, "full")
 			h.path = filepath.Join(root, "fulltools") + string(os.PathListSeparator)

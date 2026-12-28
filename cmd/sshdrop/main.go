@@ -30,11 +30,14 @@ func run() int {
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 	}
 	if len(os.Args) < 2 {
-		return fail("usage: sshdrop [ssh options] user@host        connect, like ssh\n       sshdrop setup [ssh options] user@host  put your SSH key on the server")
+		return fail("usage: sshdrop [ssh options] user@host        connect, like ssh\n       sshdrop setup [ssh options] user@host  put your SSH key on the server\n       sshdrop config                         show or change settings")
 	}
 	ssh, err := sshPath()
 	if err != nil {
 		return fail("OpenSSH client not found:", err)
+	}
+	if os.Args[1] == "config" {
+		return configCommand(os.Args[2:])
 	}
 	if len(os.Args) > 2 && os.Args[1] == "setup" {
 		return setup(ssh, os.Args[2:])
@@ -97,7 +100,7 @@ func run() int {
 	go func() { // the only writer to the pty
 		f := &Filter{}
 		a := &attach{ssh: ssh, args: os.Args[1:], conn: conn, name: name, scr: scr, keys: f,
-			results: make(chan result), progress: make(chan progress, 1)}
+			results: make(chan result), progress: make(chan progress, 1), asks: make(chan string)}
 		f.On, f.OnPaste = a.onKey, a.onPaste
 		tick := time.Tick(500 * time.Millisecond)
 		for {
@@ -112,6 +115,8 @@ func run() int {
 				p.Write(f.Flush())
 			case pr := <-a.progress:
 				a.onProgress(pr)
+			case q := <-a.asks:
+				a.ask(q)
 			case r := <-a.results:
 				p.Write(a.finish(r))
 			case <-tick:

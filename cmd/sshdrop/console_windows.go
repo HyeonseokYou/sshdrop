@@ -75,15 +75,22 @@ var downloadDir = func() (string, error) { return windows.KnownFolderPath(window
 
 // popup shows a message without holding up the terminal. The tab title alone is
 // easy to miss when many tabs are open.
-var popup = func(msg string) {
-	text, err1 := windows.UTF16PtrFromString(strings.Map(func(r rune) rune {
-		if r == 0 {
-			return -1
-		}
-		return r
-	}, msg))
+var popup = func(msg string) { go messageBox(msg, windows.MB_ICONWARNING) }
+
+// popupAsk asks a yes or no question; no is the default button.
+var popupAsk = func(msg string, reply func(bool)) {
+	go func() {
+		const yes = 6 // IDYES
+		reply(messageBox(msg, windows.MB_ICONQUESTION|windows.MB_YESNO|windows.MB_DEFBUTTON2) == yes)
+	}()
+}
+
+func messageBox(msg string, flags uint32) int32 {
+	text, err1 := windows.UTF16PtrFromString(strings.ReplaceAll(msg, "\x00", ""))
 	title, err2 := windows.UTF16PtrFromString("sshdrop")
-	if err1 == nil && err2 == nil {
-		go windows.MessageBox(0, text, title, windows.MB_ICONWARNING|windows.MB_SETFOREGROUND)
+	if err1 != nil || err2 != nil {
+		return 0
 	}
+	n, _ := windows.MessageBox(0, text, title, flags|windows.MB_SETFOREGROUND)
+	return n
 }
