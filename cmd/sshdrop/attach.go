@@ -169,6 +169,7 @@ func (a *attach) finish(r result) []byte {
 		msg := tr("전송 안 됨: ", "not sent: ")
 		if r.recv {
 			msg = tr("받지 못함: ", "not received: ")
+			popup(msg + r.err.Error())
 		}
 		a.show(msg+r.err.Error(), 10*time.Second, 2, 100)
 		return nil

@@ -4,11 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// TestLive sends one tiny file to a real server: SSHDROP_LIVE="-p 22 user@host".
+// TestLive sends one tiny file to a real server and gets it back by a relative
+// path: SSHDROP_LIVE="-p 22 user@host".
 func TestLive(t *testing.T) {
 	target := os.Getenv("SSHDROP_LIVE")
 	if target == "" {
@@ -25,4 +28,19 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(paths[0])
+	dir := t.TempDir()
+	old := downloadDir
+	downloadDir = func() (string, error) { return dir, nil }
+	defer func() { downloadDir = old }()
+	rel := paths[0][strings.Index(paths[0], "inbox/"):]
+	start := time.Now()
+	saved, _, err := receive(context.Background(), ssh, nil, strings.Fields(target), []string{rel}, func(int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "sshdrop", saved[0]))
+	if string(got) != text {
+		t.Fatalf("got %q", got)
+	}
+	t.Logf("found %s and got it back in %.1fs", rel, time.Since(start).Seconds())
 }

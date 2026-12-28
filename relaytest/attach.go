@@ -669,8 +669,8 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 			})
 		},
 		func() {
-			run("relative", "docs/report.md", func(*host) {}, func(p *pane, h *host, dl string) {
-				check("receive: short path is explained", p.wait(p.screen, "전체 경로") && ls(dl) == "", ls(dl))
+			run("nopath", "ssh -p 2222 user@example", func(*host) {}, func(p *pane, h *host, dl string) {
+				check("receive: no path on the clipboard is explained", p.wait(p.screen, "경로를 먼저 복사하세요") && ls(dl) == "", ls(dl))
 			})
 		},
 		func() {
@@ -694,6 +694,58 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 		go func() { defer wg.Done(); f() }()
 	}
 	wg.Wait()
+	if runtime.GOOS == "darwin" {
+		return // looking up relative paths needs /proc
+	}
+	// A process working in a folder stands for Claude Code or a shell.
+	for _, c := range []struct{ name, clip, work, files, want, msg string }{
+		{"in the working folder", "navy/docs/st [1].md", "proj", "proj/navy/docs/st [1].md", "st [1].md", ""},
+		{"above it", "top/docs/up.md", "w/top/sub", "w/top/docs/up.md", "up.md", ""},
+		{"below it", "docs/deep.md", "x", "x/y/z/docs/deep.md", "deep.md", ""},
+		{"in several places", "docs/same.md", "m", "m/a/docs/same.md|m/b/docs/same.md", "", "여러 곳에 있습니다"},
+		{"when the search is cut short", "docs/slow.md", "s", "s/a/docs/slow.md", "", "너무 오래 걸립니다"},
+		{"nowhere", "docs/none-at-all.md", "n", "n/other.md", "", "서버에 없는 파일입니다"},
+	} {
+		func() {
+			var busy *exec.Cmd
+			id := strings.ReplaceAll(c.name, " ", "-")
+			defer func() {
+				if busy != nil {
+					busy.Process.Kill()
+					busy.Wait()
+				}
+			}()
+			run(id, c.clip, func(h *host) {
+				for _, f := range strings.Split(c.files, "|") {
+					copyTo(h, f)
+				}
+				if strings.Contains(c.name, "cut short") { // finds one, then runs out of time
+					tools := filepath.Join(root, "slowtools")
+					os.MkdirAll(tools, 0o700)
+					os.WriteFile(filepath.Join(tools, "timeout"), []byte("#!/bin/sh\nshift\n\"$@\"\nexit 124\n"), 0o700)
+					h.path = tools + string(os.PathListSeparator)
+				}
+				work := filepath.Join(h.home, filepath.FromSlash(c.work))
+				os.MkdirAll(work, 0o700)
+				sleep := "sleep"
+				if runtime.GOOS == "windows" {
+					sleep = `C:\Program Files\Git\usr\bin\sleep.exe`
+				}
+				busy = exec.Command(sleep, "60")
+				busy.Dir = work
+				if err := busy.Start(); err != nil {
+					panic(err)
+				}
+			}, func(p *pane, h *host, dl string) {
+				if c.want == "" {
+					check("receive: relative path "+c.name, p.wait(p.screen, c.msg) && ls(dl) == "", p.screen())
+					return
+				}
+				got := p.wait(p.screen, "저장: "+c.want)
+				check("receive: relative path "+c.name, got && sum(filepath.Join(dl, c.want)) == sum(big), ls(dl)+p.screen())
+			})
+		}()
+	}
 }
 
 // setupTest registers a throwaway key on a server that first asks for a password.

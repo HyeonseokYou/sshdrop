@@ -72,7 +72,9 @@ Saved the report to /home/user/project/report.pdf
 
 The file lands in `Downloads/sshdrop` on your computer. Nothing is opened, and a file with the same name is never replaced: you get `report (2).pdf`. Folders work too, and so do several paths, one per line. The original stays on the server.
 
-It must be the full path, starting with `/` or `~/`. If you only see `docs/report.pdf`, ask the tool for the full path. A line in the server's `CLAUDE.md` or `AGENTS.md`, such as "After creating a file, print its absolute path", makes that automatic.
+Short paths such as `docs/report.pdf` work on Linux servers: sshdrop looks in the folders where your own programs on that server are working, then above and below them. If the same path exists in several projects, nothing is copied and you are asked for the full path. Other servers need the full path.
+
+On Windows a message box tells you why a file could not be received; elsewhere look at the tab title.
 
 On Ubuntu, GNOME may use `Ctrl+Alt+D` to show the desktop. Turn that off under Settings > Keyboard to use it here.
 

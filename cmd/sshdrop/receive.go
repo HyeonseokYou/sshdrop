@@ -19,32 +19,40 @@ import (
 
 var pathStart = regexp.MustCompile("(?:^|[\\s\"'`(\\[:])(~?/)")
 
+var hasExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
+
 // remotePaths finds server paths in copied text: one per line, with the quotes
-// and punctuation that come along when text is selected on a screen. A line
-// that does not start a new path continues the one before, as in a long path
-// that was wrapped.
+// and punctuation that come along when text is selected on a screen. Tools often
+// print paths relative to their working folder; the server looks those up. A
+// line after an unfinished path continues it, as in a long path that was wrapped.
 func remotePaths(text string) ([]string, error) {
+	const around = " \t\"'`"
 	var out []string
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
-		line = strings.TrimSpace(line)
+		line = strings.TrimLeft(line, around+"([-*•●⎿@")
+		line = strings.TrimRight(line, around+".,;:)]")
+		line = regexp.MustCompile(`(:\d+){1,2}$`).ReplaceAllString(line, "") // file.go:12
 		if line == "" {
 			continue
 		}
-		if m := pathStart.FindStringSubmatchIndex(line); m != nil && (len(out) == 0 || strings.Trim(line[:m[2]], " \t\"'`([-*•●⎿") == "") {
-			out = append(out, line[m[2]:])
-		} else if len(out) > 0 {
+		full := strings.HasPrefix(line, "/") || strings.HasPrefix(line, "~/")
+		if !full && len(out) > 0 && !hasExt.MatchString(out[len(out)-1]) {
 			out[len(out)-1] += line
-		} else {
-			return nil, errors.New(tr("서버 파일의 전체 경로(/로 시작)를 복사한 뒤 누르세요", "copy the full path of a file on the server (starting with /) first"))
+			continue
 		}
+		if m := pathStart.FindStringSubmatchIndex(line); !full && m != nil && !strings.Contains(line, "://") { // "Saved to: /a/b"
+			line, full = strings.TrimRight(line[m[2]:], around), true
+		}
+		if !full && (!strings.Contains(line, "/") && !hasExt.MatchString(line) || strings.Contains(line, "://") || strings.Contains(line, `\`)) {
+			return nil, errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
+		}
+		out = append(out, strings.TrimPrefix(line, "./"))
 	}
 	if len(out) == 0 {
-		return nil, errors.New(tr("서버 파일의 전체 경로(/로 시작)를 복사한 뒤 누르세요", "copy the full path of a file on the server (starting with /) first"))
+		return nil, errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
 	}
 	names := map[string]bool{}
-	for i, p := range out {
-		p = strings.TrimRight(p, " \t\"'`.,;:)]")
-		p = regexp.MustCompile(`(:\d+){1,2}$`).ReplaceAllString(p, "") // file.go:12
+	for _, p := range out {
 		base := path.Base(p)
 		if base == "/" || base == "." || base == "~" || base == ".." || strings.ContainsFunc(p, unicode.IsControl) {
 			return nil, errors.New(tr("받을 파일이나 폴더를 정확히 복사하세요", "copy the path of one file or folder"))
@@ -53,16 +61,36 @@ func remotePaths(text string) ([]string, error) {
 			return nil, errors.New(tr("이름이 같은 파일은 하나씩 받으세요", "files with the same name must be received one at a time"))
 		}
 		names[strings.ToLower(base)] = true
-		out[i] = p
 	}
 	return out, nil
 }
 
 // The paths arrive on stdin, so no quoting can go wrong. Links are followed only
 // when plain files were asked for. No single quotes.
+//
+// lookup finds a relative path from the working folders of the user's own
+// processes, such as Claude Code or a shell: first in them, then in the folders
+// above, then anywhere below. It prints every different file it finds.
 const sendScript = `set -e; set --; follow=-h; unset CDPATH
+nl="
+"
+real() { while IFS= read -r f; do readlink -f "$f"; done | sort -u; }
+lookup() {
+dirs=$(for l in /proc/[0-9]*/cwd; do readlink "$l" 2>/dev/null || :; done | sort -u | grep -vx / || :)
+hits=$(echo "$dirs" | while IFS= read -r d; do if test -n "$d" && test -e "$d/$1"; then echo "$d/$1"; fi; done | real)
+if test -z "$hits"; then
+hits=$(echo "$dirs" | while IFS= read -r d; do while test -n "$d"; do d=${d%/*}; if test -n "$d" && test -e "$d/$1"; then echo "$d/$1"; fi; done; done | real)
+fi
+if test -z "$hits" && test -n "$dirs"; then
+hits=$(want=$1; IFS=$nl; set -f; set -- $dirs; unset IFS; { st=0; timeout 20 find "$@" \( -name node_modules -o -name .git -o -name .cache \) -prune -o -print 2>/dev/null || st=$?; if test $st = 124; then echo "SSHDROP-SLOW $want" >&2; fi; } | grep -F -- "/$want" | while IFS= read -r f; do case "$f" in */"$want") echo "$f";; esac; done | real)
+fi
+echo "$hits"
+}
 while IFS= read -r p; do
-case "$p" in "~/"*) p="$HOME/${p#??}";; esac
+case "$p" in "~/"*) p="$HOME/${p#??}";; /*) ;; *)
+found=$(lookup "$p")
+case "$found" in "") echo "SSHDROP-MISSING $p" >&2; exit 3;; *"$nl"*) echo "SSHDROP-MANY $(echo "$found" | head -n 3 | tr "\n" " ")" >&2; exit 3;; esac
+p=$found;; esac
 if ! test -e "$p"; then echo "SSHDROP-MISSING $p" >&2; exit 3; fi
 if ! test -r "$p"; then echo "SSHDROP-DENIED $p" >&2; exit 3; fi
 if test -d "$p"; then follow=; fi
@@ -107,8 +135,15 @@ func receive(ctx context.Context, ssh string, shared, args, paths []string, prog
 		return nil, 0, errors.New(tr("취소했습니다", "cancelled"))
 	}
 	for _, l := range strings.Split(stderr.String(), "\n") {
+		// An unfinished search may have missed another file of that name.
+		if p, ok := strings.CutPrefix(l, "SSHDROP-SLOW "); ok {
+			return nil, 0, &fileError{tr("찾는 데 너무 오래 걸립니다. 전체 경로를 복사하세요", "searching took too long; copy the full path"), strings.TrimSpace(p)}
+		}
 		if p, ok := strings.CutPrefix(l, "SSHDROP-MISSING "); ok {
 			return nil, 0, &fileError{tr("서버에 없는 파일입니다", "not found on the server"), strings.TrimSpace(p)}
+		}
+		if p, ok := strings.CutPrefix(l, "SSHDROP-MANY "); ok {
+			return nil, 0, &fileError{tr("같은 경로의 파일이 여러 곳에 있습니다. 전체 경로를 복사하세요", "found in several places; copy the full path"), strings.TrimSpace(p)}
 		}
 		if p, ok := strings.CutPrefix(l, "SSHDROP-DENIED "); ok {
 			return nil, 0, &fileError{tr("서버에서 읽을 권한이 없습니다", "no permission to read"), strings.TrimSpace(p)}

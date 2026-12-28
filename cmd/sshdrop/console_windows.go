@@ -72,3 +72,18 @@ func systemKorean() bool {
 }
 
 var downloadDir = func() (string, error) { return windows.KnownFolderPath(windows.FOLDERID_Downloads, 0) }
+
+// popup shows a message without holding up the terminal. The tab title alone is
+// easy to miss when many tabs are open.
+var popup = func(msg string) {
+	text, err1 := windows.UTF16PtrFromString(strings.Map(func(r rune) rune {
+		if r == 0 {
+			return -1
+		}
+		return r
+	}, msg))
+	title, err2 := windows.UTF16PtrFromString("sshdrop")
+	if err1 == nil && err2 == nil {
+		go windows.MessageBox(0, text, title, windows.MB_ICONWARNING|windows.MB_SETFOREGROUND)
+	}
+}
