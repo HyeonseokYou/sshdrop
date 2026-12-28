@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -25,6 +26,11 @@ func osascript(t *testing.T, format string, a ...any) {
 func readFirst(t *testing.T, root string) []byte {
 	t.Helper()
 	b, err := readClipboard(context.Background())
+	// osascript can return a moment before other programs see the new clipboard.
+	for i := 0; i < 30 && (err != nil || len(b.roots) != 1 || b.roots[0] != root); i++ {
+		time.Sleep(100 * time.Millisecond)
+		b, err = readClipboard(context.Background())
+	}
 	if err != nil || len(b.files) != 1 || len(b.roots) != 1 || b.roots[0] != root || b.files[0].name != root {
 		t.Fatalf("want %q: %+v %v", root, b, err)
 	}
@@ -73,7 +79,12 @@ func TestClipboardDarwin(t *testing.T) {
 	}
 
 	osascript(t, `set the clipboard to "hello"`)
-	if b, err := readClipboard(context.Background()); err == nil {
+	b, err := readClipboard(context.Background())
+	for i := 0; i < 30 && err == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+		b, err = readClipboard(context.Background())
+	}
+	if err == nil {
 		t.Fatalf("text only must be refused: %+v", b)
 	}
 }
