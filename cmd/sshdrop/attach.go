@@ -117,15 +117,16 @@ func (a *attach) start(read reader) {
 func (a *attach) fetch() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	a.show(tr("받는 중", "receiving"), time.Hour, 3, 0)
+	a.show(tr("서버에서 찾는 중 (취소 Ctrl+Alt+X)", "looking on the server (cancel: Ctrl+Alt+X)"), time.Hour, 3, 0)
 	go func() {
 		cctx, done := context.WithTimeout(ctx, 5*time.Second)
 		text, err := clipboardText(cctx)
 		done()
-		var paths []string
+		var paths []request
 		if err == nil {
 			paths, err = remotePaths(text)
 		}
+		log.Print("receive: ", shape(paths))
 		if err != nil {
 			a.results <- result{err: err, recv: true}
 			return

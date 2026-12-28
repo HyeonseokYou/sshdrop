@@ -19,42 +19,93 @@ import (
 
 var pathStart = regexp.MustCompile("(?:^|[\\s\"'`(\\[:])(~?/)")
 
-var hasExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
+var (
+	hasExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
+	// A path up to its extension, and then text that cannot belong to it.
+	upToExt    = regexp.MustCompile(`^(.*?\.[A-Za-z][A-Za-z0-9]{0,7})(?:[^A-Za-z0-9./_-].*)?$`)
+	lineNumber = regexp.MustCompile(`(:\d+){1,2}$`) // file.go:12
+)
 
-// remotePaths finds server paths in copied text: one per line, with the quotes
-// and punctuation that come along when text is selected on a screen. Tools often
-// print paths relative to their working folder; the server looks those up. A
-// line after an unfinished path continues it, as in a long path that was wrapped.
-func remotePaths(text string) ([]string, error) {
-	const around = " \t\"'`"
-	var out []string
+const (
+	quotes = " \t\"'`"
+	frame  = "│┃|└├╰╭─⎿●•"
+)
+
+// request is one thing to receive: the path as copied, then what is left of it
+// without the words around it. The server takes the first that exists, so names
+// with spaces or brackets still work.
+type request []string
+
+func newRequest(line string) request {
+	r := request{line}
+	add := func(p string) {
+		if p = strings.Trim(p, quotes+frame); p != "" && p != r[len(r)-1] {
+			r = append(r, p)
+		}
+	}
+	rest := line
+	if m := upToExt.FindStringSubmatch(line); m != nil {
+		rest = m[1]
+		add(rest) // "docs/a.md에 저장", "docs/a.md (12KB)"
+	}
+	for _, w := range strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(quotes+frame+"(:=<>", r) }) {
+		// "Write(docs/a.md", "File: docs/a.md". Without the folder it would be another file.
+		if strings.Contains(w, "/") && (hasExt.MatchString(w) || !hasExt.MatchString(rest)) || !strings.Contains(line, "/") && hasExt.MatchString(w) {
+			add(strings.TrimPrefix(w, "./"))
+		}
+	}
+	return r
+}
+
+// remotePaths finds server paths in copied text. Tools often print paths relative
+// to their working folder; the server looks those up. A line after an unfinished
+// path continues it, as in a long path that was wrapped.
+func remotePaths(text string) ([]request, error) {
+	nothing := errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
+	isPath := func(s string) bool { return strings.Contains(s, "/") || upToExt.MatchString(s) }
+	isFull := func(s string) bool { return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") }
+	var lines []string
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
-		line = strings.TrimLeft(line, around+"([-*•●⎿@")
-		line = strings.TrimRight(line, around+".,;:)]")
-		line = regexp.MustCompile(`(:\d+){1,2}$`).ReplaceAllString(line, "") // file.go:12
+		line = strings.TrimLeft(line, quotes+frame+"([-*@")
+		line = strings.TrimRight(line, quotes+frame+".,;:)]*")
+		line = lineNumber.ReplaceAllString(line, "")
 		if line == "" {
 			continue
 		}
-		full := strings.HasPrefix(line, "/") || strings.HasPrefix(line, "~/")
-		if !full && len(out) > 0 && !hasExt.MatchString(out[len(out)-1]) {
-			out[len(out)-1] += line
+		if n := len(lines); n > 0 && (!isPath(line) || !upToExt.MatchString(lines[n-1]) && !(isFull(lines[n-1]) && isFull(line))) {
+			lines[n-1] += line
 			continue
 		}
-		if m := pathStart.FindStringSubmatchIndex(line); !full && m != nil && !strings.Contains(line, "://") { // "Saved to: /a/b"
-			line, full = strings.TrimRight(line[m[2]:], around), true
+		if m := pathStart.FindStringSubmatchIndex(line); !isFull(line) && m != nil && !strings.Contains(line, "://") { // "Saved to: /a/b"
+			line = strings.TrimRight(line[m[2]:], quotes)
 		}
-		if !full && (!strings.Contains(line, "/") && !hasExt.MatchString(line) || strings.Contains(line, "://") || strings.Contains(line, `\`)) {
-			return nil, errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
+		if !isPath(line) || strings.Contains(line, "://") || strings.Contains(line, `\`) {
+			return nil, nothing
 		}
-		out = append(out, strings.TrimPrefix(line, "./"))
+		lines = append(lines, strings.TrimPrefix(line, "./"))
+	}
+	var out []request
+	for _, line := range lines {
+		// Several paths on one line: "docs/a.md, docs/b.md". Never take only the first.
+		var many []request
+		for _, w := range strings.FieldsFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == ';' }) {
+			r := newRequest(strings.Trim(w, quotes))
+			if last := r[len(r)-1]; strings.Contains(last, "/") && hasExt.MatchString(last) {
+				many = append(many, r)
+			}
+		}
+		if len(many) < 2 {
+			many = []request{newRequest(line)}
+		}
+		out = append(out, many...)
 	}
 	if len(out) == 0 {
-		return nil, errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
+		return nil, nothing
 	}
 	names := map[string]bool{}
-	for _, p := range out {
-		base := path.Base(p)
-		if base == "/" || base == "." || base == "~" || base == ".." || strings.ContainsFunc(p, unicode.IsControl) {
+	for _, r := range out {
+		base := path.Base(r[len(r)-1])
+		if base == "/" || base == "." || base == "~" || base == ".." || strings.ContainsFunc(r[0], unicode.IsControl) {
 			return nil, errors.New(tr("받을 파일이나 폴더를 정확히 복사하세요", "copy the path of one file or folder"))
 		}
 		if names[strings.ToLower(base)] {
@@ -65,34 +116,85 @@ func remotePaths(text string) ([]string, error) {
 	return out, nil
 }
 
-// The paths arrive on stdin, so no quoting can go wrong. Links are followed only
-// when plain files were asked for. No single quotes. The sh of macOS (bash 3.2)
-// needs balanced parentheses in a case inside $( ).
+// shape describes what was copied for the log, without any of the text.
+func shape(rs []request) string {
+	var out []string
+	for _, r := range rs {
+		s := "relative"
+		if strings.HasPrefix(r[0], "/") || strings.HasPrefix(r[0], "~/") {
+			s = "full"
+		}
+		if !hasExt.MatchString(r[len(r)-1]) {
+			s += ",no-extension"
+		}
+		if len(r) > 1 {
+			s += ",extra-text"
+		}
+		if strings.Contains(r[len(r)-1], " ") {
+			s += ",spaces"
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, " ")
+}
+
+// The requests arrive on stdin, one per line with tabs between the alternatives,
+// so no quoting can go wrong. Links are followed only when plain files were asked
+// for. No single quotes. The sh of macOS (bash 3.2) needs balanced parentheses in
+// a case inside $( ).
 //
-// lookup finds a relative path from the working folders of the user's own
-// processes, such as Claude Code or a shell: first in them, then in the folders
-// above, then anywhere below. It prints every different file it finds.
+// resolve prints the file that is meant, or every candidate. Relative paths are
+// looked up from the working folders of the user's own processes, such as Claude
+// Code or a shell: in them, above them, and below them. Then comes the home, and
+// last a working folder like /data, which can hold millions of files.
 const sendScript = `set -e; set --; follow=-h; unset CDPATH
 nl="
 "
+tab=$(printf "\t")
 real() { while IFS= read -r f; do readlink -f "$f"; done | sort -u; }
-lookup() {
-dirs=$(for l in /proc/[0-9]*/cwd; do readlink "$l" 2>/dev/null || :; done | sort -u | grep -vx / || :)
-hits=$(echo "$dirs" | while IFS= read -r d; do if test -n "$d" && test -e "$d/$1"; then echo "$d/$1"; fi; done | real)
-if test -z "$hits"; then
-hits=$(echo "$dirs" | while IFS= read -r d; do while test -n "$d"; do d=${d%/*}; if test -n "$d" && test -e "$d/$1"; then echo "$d/$1"; fi; done; done | real)
-fi
-if test -z "$hits" && test -n "$dirs"; then
-hits=$(want=$1; IFS=$nl; set -f; set -- $dirs; unset IFS; { st=0; timeout 20 find "$@" \( -name node_modules -o -name .git -o -name .cache \) -prune -o -print 2>/dev/null || st=$?; if test $st = 124; then echo "SSHDROP-SLOW $want" >&2; fi; } | grep -F -- "/$want" | while IFS= read -r f; do case "$f" in (*/"$want") echo "$f";; esac; done | real)
-fi
-echo "$hits"
+below() {
+names=$1; IFS=$nl; set -f; top=
+for d in $2; do
+sub=; for k in $top; do case "$d" in ("$k"/*) sub=1;; esac; done
+if test -z "$sub"; then top="$top$nl$d"; fi
+done
+set -- $top; unset IFS
+if test $# = 0; then return 0; fi
+{ st=0; timeout 20 find "$@" \( -name node_modules -o -name .git -o -name .cache \) -prune -o -print 2>/dev/null || st=$?; if test $st = 124; then echo SSHDROP-SLOW >&2; fi; } | LC_ALL=C grep -F -- "$names" || :
 }
-while IFS= read -r p; do
-case "$p" in "~/"*) p="$HOME/${p#??}";; /*) ;; *)
-found=$(lookup "$p")
+resolve() {
+IFS=$tab; set -f; set -- $1; unset IFS; set +f
+for a in "$@"; do
+case "$a" in ("~/"*) a="$HOME/${a#??}";; esac
+case "$a" in (/*) if test -e "$a"; then echo "$a"; return 0; fi;; esac
+done
+dirs=$({ ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s/.* -> //p"; echo "$HOME"; } | sort -u | grep -vx / || :)
+for a in "$@"; do
+case "$a" in (/*|"~/"*) continue;; esac
+hits=$(echo "$dirs" | while IFS= read -r d; do if test -e "$d/$a"; then echo "$d/$a"; fi; done | real)
+if test -n "$hits"; then echo "$hits"; return 0; fi
+done
+for a in "$@"; do
+case "$a" in (/*|"~/"*) continue;; esac
+hits=$(echo "$dirs" | while IFS= read -r d; do while test -n "$d"; do d=${d%/*}; if test -n "$d" && test -e "$d/$a"; then echo "$d/$a"; fi; done; done | real)
+if test -n "$hits"; then echo "$hits"; return 0; fi
+done
+names=$(for a in "$@"; do case "$a" in (/*|"~/"*) ;; (*) echo "/$a";; esac; done)
+if test -z "$names"; then return 0; fi
+other=$(echo "$dirs" | while IFS= read -r d; do case "$HOME/" in ("$d"/*) ;; (*) echo "$d";; esac; done)
+work=$(echo "$other" | grep "^/.*/" || :)
+for where in "$work" "$HOME" "$other"; do
+list=$(below "$names" "$where")
+for a in "$@"; do
+hits=$(echo "$list" | while IFS= read -r f; do case "$f" in (*/"$a") echo "$f";; esac; done | real)
+if test -n "$hits"; then echo "$hits"; return 0; fi
+done
+done
+}
+while IFS= read -r line; do
+found=$(resolve "$line"); p=${line%%"$tab"*}
 case "$found" in "") echo "SSHDROP-MISSING $p" >&2; exit 3;; *"$nl"*) echo "SSHDROP-MANY $(echo "$found" | head -n 3 | tr "\n" " ")" >&2; exit 3;; esac
-p=$found;; esac
-if ! test -e "$p"; then echo "SSHDROP-MISSING $p" >&2; exit 3; fi
+p=$found
 if ! test -r "$p"; then echo "SSHDROP-DENIED $p" >&2; exit 3; fi
 if test -d "$p"; then follow=; fi
 set -- "$@" -C "$(cd "$(dirname "$p")" && pwd)" "./$(basename "$p")"
@@ -101,7 +203,7 @@ echo SSHDROP-BEGIN; exec tar -cf - $follow "$@"`
 
 // receive copies files from the server into the download folder and returns
 // what arrived. Nothing appears there until everything is complete.
-func receive(ctx context.Context, ssh string, shared, args, paths []string, progress func(int64)) (saved []string, skipped int, err error) {
+func receive(ctx context.Context, ssh string, shared, args []string, want []request, progress func(int64)) (saved []string, skipped int, err error) {
 	root, err := downloadDir()
 	if err == nil {
 		root = filepath.Join(root, "sshdrop")
@@ -119,7 +221,11 @@ func receive(ctx context.Context, ssh string, shared, args, paths []string, prog
 	cmd := remoteCommand(ctx, ssh, shared, args, sendScript)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
+	var in strings.Builder
+	for _, r := range want {
+		in.WriteString(strings.Join(r, "\t") + "\n")
+	}
+	cmd.Stdin = strings.NewReader(in.String())
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, 0, err
@@ -137,8 +243,8 @@ func receive(ctx context.Context, ssh string, shared, args, paths []string, prog
 	}
 	for _, l := range strings.Split(stderr.String(), "\n") {
 		// An unfinished search may have missed another file of that name.
-		if p, ok := strings.CutPrefix(l, "SSHDROP-SLOW "); ok {
-			return nil, 0, &fileError{tr("찾는 데 너무 오래 걸립니다. 전체 경로를 복사하세요", "searching took too long; copy the full path"), strings.TrimSpace(p)}
+		if strings.TrimSpace(l) == "SSHDROP-SLOW" {
+			return nil, 0, errors.New(tr("찾는 데 너무 오래 걸립니다. 전체 경로를 복사하세요", "searching took too long; copy the full path"))
 		}
 		if p, ok := strings.CutPrefix(l, "SSHDROP-MISSING "); ok {
 			return nil, 0, &fileError{tr("서버에 없는 파일입니다", "not found on the server"), strings.TrimSpace(p)}

@@ -702,6 +702,8 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 		{"in the working folder", "navy/docs/st [1].md", "proj", "proj/navy/docs/st [1].md", "st [1].md", ""},
 		{"above it", "top/docs/up.md", "w/top/sub", "w/top/docs/up.md", "up.md", ""},
 		{"below it", "docs/deep.md", "x", "x/y/z/docs/deep.md", "deep.md", ""},
+		{"with words around it", "● 저장: navy/docs/around.md에 저장했습니다 (12KB)", "ar", "ar/navy/docs/around.md", "around.md", ""},
+		{"with spaces and brackets", "sp/[id] a/page (1).tsx", "br", "br/sp/[id] a/page (1).tsx|br/page.tsx", "page (1).tsx", ""},
 		{"in several places", "docs/same.md", "m", "m/a/docs/same.md|m/b/docs/same.md", "", "여러 곳에 있습니다"},
 		{"when the search is cut short", "docs/slow.md", "s", "s/a/docs/slow.md", "", "너무 오래 걸립니다"},
 		{"nowhere", "docs/none-at-all.md", "n", "n/other.md", "", "서버에 없는 파일입니다"},

@@ -34,7 +34,11 @@ func TestRemotePaths(t *testing.T) {
 		"/a/x.txt\n/b/x.txt":                           "",
 		`C:\Users\u\a.txt`:                             "",
 	} {
-		got, err := remotePaths(in)
+		rs, err := remotePaths(in)
+		var got []string
+		for _, r := range rs {
+			got = append(got, r[0])
+		}
 		if strings.Join(got, "|") != want || (err == nil) != (want != "") {
 			t.Errorf("%q: %q %v, want %q", in, got, err, want)
 		}
@@ -92,5 +96,74 @@ func TestUnusedName(t *testing.T) {
 			t.Errorf("got %q want %q", got, want)
 		}
 		os.WriteFile(filepath.Join(dir, got), nil, 0o600)
+	}
+}
+
+// What people really select on a screen. The clean path must be among the
+// alternatives, and the text as copied must come first.
+func TestRemotePathsWithWordsAround(t *testing.T) {
+	for in, want := range map[string]string{
+		"docs/status.md에":                      "docs/status.md",
+		"docs/status.md에 저장했습니다":               "docs/status.md",
+		"docs/status.md 파일":                    "docs/status.md",
+		"docs/status.md(새 파일)":                 "docs/status.md",
+		"docs/status.md (12KB)":                "docs/status.md",
+		"Write(docs/status.md)":                "docs/status.md",
+		"● Update(docs/status.md)":             "docs/status.md",
+		"docs/status.md:12-20":                 "docs/status.md",
+		"docs/status.md#L12":                   "docs/status.md",
+		"**docs/status.md**":                   "docs/status.md",
+		"[status](docs/status.md)":             "docs/status.md",
+		"파일: docs/status.md":                   "docs/status.md",
+		"└ docs/status.md":                     "docs/status.md",
+		"│ docs/status.md │":                   "docs/status.md",
+		"docs/회의록.md입니다":                       "docs/회의록.md",
+		"docs/회의록 최종.md를":                      "docs/회의록 최종.md",
+		"/home/u/p/docs/status.md에":            "/home/u/p/docs/status.md",
+		"/home/u/p/docs/status.md 에 있습니다":      "/home/u/p/docs/status.md",
+		"저장: ~/p/docs/status.md 입니다":           "~/p/docs/status.md",
+		"docs/a.tar.gz에":                       "docs/a.tar.gz",
+		"my.dir/v1.2/x.md에":                    "my.dir/v1.2/x.md",
+		"navy-server/docs\n  /status.md":       "navy-server/docs/status.md",
+		"navy-server/docs/status.m\n  d":       "navy-server/docs/status.md",
+		"docs/status.md\n에 저장했습니다":             "docs/status.md",
+		"결과: docs/out 폴더":                      "docs/out",
+		"status.md에":                           "status.md",
+		"docs/status.md, docs/plan.md":         "docs/status.md|docs/plan.md",
+		"docs/status.md와 docs/plan.md를 만들었습니다": "docs/status.md|docs/plan.md",
+	} {
+		rs, err := remotePaths(in)
+		var got []string
+		for _, r := range rs {
+			found := r[len(r)-1]
+			for _, w := range strings.Split(want, "|") {
+				for _, a := range r {
+					if a == w {
+						found = a
+					}
+				}
+			}
+			got = append(got, found)
+		}
+		if err != nil || strings.Join(got, "|") != want {
+			t.Errorf("%q: %q %v, want %q", in, rs, err, want)
+		}
+	}
+	// A shorter name must never replace a path whose folder is known.
+	for _, in := range []string{"docs/회의록 최종.md", "app/[id]/page (1).tsx"} {
+		rs, _ := remotePaths(in)
+		if len(rs) != 1 || rs[0][0] != in {
+			t.Errorf("%q: %q", in, rs)
+			continue
+		}
+		for _, a := range rs[0] {
+			if !strings.Contains(a, "/") {
+				t.Errorf("%q could fetch another file: %q", in, a)
+			}
+		}
+	}
+	rs, _ := remotePaths("비밀/계약서 원본.pdf에 저장")
+	if s := shape(rs); s != "relative,extra-text,spaces" {
+		t.Errorf("shape %q", s)
 	}
 }

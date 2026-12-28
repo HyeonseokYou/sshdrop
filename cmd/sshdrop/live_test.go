@@ -34,7 +34,7 @@ func TestLive(t *testing.T) {
 	defer func() { downloadDir = old }()
 	rel := paths[0][strings.Index(paths[0], "inbox/"):]
 	start := time.Now()
-	saved, _, err := receive(context.Background(), ssh, nil, strings.Fields(target), []string{rel}, func(int64) {})
+	saved, _, err := receive(context.Background(), ssh, nil, strings.Fields(target), []request{newRequest(rel + "에 저장했습니다")}, func(int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
