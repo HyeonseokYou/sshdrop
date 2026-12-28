@@ -12,8 +12,9 @@ sshdrop -p 2222 user@host
 |---|---|
 | Drop files or folders on the window | Send them and type their path |
 | `Ctrl+Alt+V` | Send the files, folders or image on the clipboard and type their path |
+| Copy a path on the server, then `Ctrl+Alt+D` | Get that file or folder |
 | `Ctrl+Alt+I` | Type the path later, if you were typing while the upload ran |
-| `Ctrl+Alt+X` | Cancel the upload |
+| `Ctrl+Alt+X` | Cancel a transfer |
 
 It takes the same options as `ssh` and runs your system's OpenSSH, so your keys and `~/.ssh/config` keep working. Each window sends only to the server it is connected to. Progress and errors appear in the tab title. It never presses Enter for you.
 
@@ -61,7 +62,21 @@ This puts your public key on the server, asking for your password once. It creat
 
 **On Windows, sending files needs this.** Logging in with a password works, but uploads use a second connection in the background, which has nowhere to ask. On Linux and macOS uploads share the connection you already opened, so passwords and MFA work without a key.
 
-## Where files go
+## Get files from the server
+
+When a tool on the server tells you where it saved something, select that path on the screen, copy it, and press `Ctrl+Alt+D`:
+
+```
+Saved the report to /home/user/project/report.pdf
+```
+
+The file lands in `Downloads/sshdrop` on your computer. Nothing is opened, and a file with the same name is never replaced: you get `report (2).pdf`. Folders work too, and so do several paths, one per line. The original stays on the server.
+
+It must be the full path, starting with `/` or `~/`. If you only see `docs/report.pdf`, ask the tool for the full path. A line in the server's `CLAUDE.md` or `AGENTS.md`, such as "After creating a file, print its absolute path", makes that automatic.
+
+On Ubuntu, GNOME may use `Ctrl+Alt+D` to show the desktop. Turn that off under Settings > Keyboard to use it here.
+
+## Where files you send go
 
 Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>-<random>/`. Only your account can read it.
 
@@ -89,7 +104,7 @@ bash scripts/package.sh   # archives for every OS, in out/
 On Windows, `conpty.dll` and `OpenConsole.exe` must sit next to `sshdrop.exe` (`sh scripts/conpty.sh <folder>`). The ConPTY built into Windows 10 drops some keys and mouse input.
 
 - Compare with plain ssh: `relaytest <ssh> <sshdrop>`
-- Test whole transfers: build with `go build -tags testclip`, then `relaytest attach <sshdrop> <empty folder>`
+- Test whole transfers: build with `go build -tags testclip`, then `relaytest attach <sshdrop> <empty folder>`; with `ONLY=big` it sends and receives 1.5 GB instead
 
 ## License
 

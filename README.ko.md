@@ -12,6 +12,7 @@ sshdrop -p 2222 user@host
 |---|---|
 | 파일·폴더를 창에 끌어다 놓기 | 전송하고 경로 입력 |
 | `Ctrl+Alt+V` | 클립보드의 파일·폴더·이미지를 전송하고 경로 입력 |
+| 서버 파일의 경로를 복사하고 `Ctrl+Alt+D` | 그 파일이나 폴더를 내 PC로 받기 |
 | `Ctrl+Alt+I` | 전송 중에 다른 글자를 입력했을 때, 보류된 경로 넣기 |
 | `Ctrl+Alt+X` | 전송 취소 |
 
@@ -64,7 +65,21 @@ sshdrop setup -p 2222 user@host
 
 **Windows에서 파일을 보내려면 꼭 필요합니다.** 접속은 비밀번호로도 되지만, 전송은 뒤에서 별도 연결을 여는데 그때는 비밀번호를 입력할 곳이 없기 때문입니다. Linux와 macOS는 이미 열린 연결을 함께 쓰므로 키가 없어도 비밀번호나 MFA로 접속한 상태에서 전송됩니다.
 
-## 파일이 저장되는 곳
+## 서버의 파일 받기
+
+서버의 Claude나 Codex가 파일을 만들고 위치를 알려주면, 화면에서 그 경로를 선택해 복사한 뒤 `Ctrl+Alt+D`를 누릅니다.
+
+```
+보고서를 저장했습니다: /home/user/project/report.pdf
+```
+
+내 PC의 `다운로드\sshdrop` 폴더에 저장됩니다. 자동으로 열지 않고, 같은 이름의 파일이 있으면 덮어쓰지 않고 `report (2).pdf`로 저장합니다. 폴더도 되고, 경로를 한 줄에 하나씩 여러 개 복사해도 됩니다. 서버의 원본은 그대로 남습니다.
+
+`/`나 `~/`로 시작하는 **전체 경로**여야 합니다. `docs/report.pdf`처럼 짧게 나오면 전체 경로를 알려 달라고 하세요. 서버의 `CLAUDE.md`나 `AGENTS.md`에 "파일을 만들면 절대 경로를 출력할 것"이라고 적어 두면 편합니다.
+
+Ubuntu(GNOME)에서는 `Ctrl+Alt+D`가 바탕화면 보기로 쓰일 수 있습니다. 설정 > 키보드에서 끄고 쓰세요.
+
+## 보낸 파일이 저장되는 곳
 
 접속한 서버의 `~/.sshdrop/inbox/r-<날짜>-<시각>-<임의값>/`에 저장됩니다.
 
@@ -91,7 +106,7 @@ bash scripts/package.sh   # 모든 OS용 배포 파일을 out/에 생성
 Windows에서는 `sshdrop.exe` 옆에 `conpty.dll`과 `OpenConsole.exe`가 있어야 합니다(`sh scripts/conpty.sh <폴더>`). Windows 10에 내장된 ConPTY는 일부 키와 마우스 신호를 버리기 때문입니다.
 
 - 기본 ssh와 비교: `relaytest <ssh> <sshdrop>`
-- 전송 전체 시험: `go build -tags testclip`으로 만든 sshdrop로 `relaytest attach <sshdrop> <빈 폴더>`
+- 전송 전체 시험: `go build -tags testclip`으로 만든 sshdrop로 `relaytest attach <sshdrop> <빈 폴더>` (`ONLY=big`을 주면 1.5GB를 보내고 받는 시험)
 - 새 버전 배포: `package.sh` 실행 후 `gh release create v0.1.1 out/*.zip out/*.tar.gz out/SHA256SUMS`
 
 ## 라이선스

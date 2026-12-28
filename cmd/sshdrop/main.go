@@ -1,6 +1,7 @@
 // sshdrop runs ssh in a pseudo terminal and adds one thing: files dropped
 // on the window, or on the clipboard when Ctrl+Alt+V is pressed, are sent to the
-// same server and their path is typed.
+// same server and their path is typed. Ctrl+Alt+D
+// gets the file on the server whose path is on the clipboard.
 package main
 
 import (

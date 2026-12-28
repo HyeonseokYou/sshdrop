@@ -30,6 +30,8 @@ type host struct {
 	deny     bool          // refuse every login after the first
 	cutAt    int64         // drop the connection after this many uploaded bytes
 	delay    time.Duration // per read, to make a transfer slow
+	cutOut   int64         // drop the connection after sending this many bytes
+	slowOut  time.Duration // per write, to make receiving slow
 	path     string        // searched before the real tools
 	panes    map[string]*pane
 	password string // if set, log in with this or a key in authorized_keys
@@ -145,6 +147,23 @@ func (l *limited) Read(b []byte) (int, error) {
 	return n, err
 }
 
+type outgoing struct {
+	w    io.Writer
+	h    *host
+	n    int64
+	kill func()
+}
+
+func (o *outgoing) Write(b []byte) (int, error) {
+	time.Sleep(o.h.slowOut)
+	o.n += int64(len(b))
+	if o.h.cutOut > 0 && o.n > o.h.cutOut {
+		o.kill()
+		return 0, io.ErrClosedPipe
+	}
+	return o.w.Write(b)
+}
+
 func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 	sh := "/bin/sh"
 	if runtime.GOOS == "windows" {
@@ -161,7 +180,7 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 		io.Copy(stdin, &limited{r: ch, h: h, kill: func() { conn.Close() }})
 		stdin.Close()
 	}()
-	cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
+	cmd.Stdout, cmd.Stderr = &outgoing{w: ch, h: h, kill: func() { conn.Close() }}, ch.Stderr()
 	code := uint32(0)
 	if err := cmd.Run(); err != nil {
 		code = 1
@@ -235,7 +254,7 @@ func (p *pane) wait(get func() string, want string) bool {
 func (p *pane) app(s string) { p.ch.Write([]byte(s)); time.Sleep(200 * time.Millisecond) }
 func (p *pane) close()       { p.ch.Close(); p.p.Wait(); p.p.Close() }
 
-const hotV, hotI, hotX = "\x1b[118;7u", "\x1b\x09", "\x1b\x18"
+const hotV, hotI, hotX, hotD = "\x1b[118;7u", "\x1b\x09", "\x1b\x18", "\x1b\x04"
 
 // list returns the transfer folders whose name starts with prefix.
 func (h *host) list(prefix string) []string {
@@ -251,8 +270,10 @@ func sum(path string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+// attachTests runs everything, or one part: ONLY=setup, receive or big. The
+// last one needs 5 GB of disk space and is not part of a normal run.
 func attachTests(sshdrop, root string) bool {
-	only := os.Getenv("ONLY") // run just the setup test
+	only := os.Getenv("ONLY")
 	mk := func(name string, size int) string {
 		b := make([]byte, size)
 		rand.Read(b)
@@ -471,6 +492,7 @@ func attachTests(sshdrop, root string) bool {
 			check("empty folder", p.wait(p.typed, "001-nothing "), p.typed())
 		},
 		func() { setupTest(root, sshdrop, check) },
+		func() { receiveTests(root, sshdrop, big, check) },
 		func() {
 			h := newHost(root, "full")
 			h.path = filepath.Join(root, "fulltools") + string(os.PathListSeparator)
@@ -482,6 +504,14 @@ func attachTests(sshdrop, root string) bool {
 			got := p.wait(p.screen, "디스크가 가득")
 			check("server disk full: clear message, nothing left", got && p.typed() == "" && len(h.list("r-"))+len(h.list(".tmp-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
+	}
+	if only == "big" {
+		bigTest(root, sshdrop, check)
+		return ok
+	}
+	if only == "receive" {
+		receiveTests(root, sshdrop, big, check)
+		return ok
 	}
 	if only == "setup" {
 		setupTest(root, sshdrop, check)
@@ -506,6 +536,164 @@ func quote(p string) string {
 		return `"` + p + `"`
 	}
 	return p
+}
+
+// bigTest sends 1.5 GB and gets it back.
+func bigTest(root, sshdrop string, check func(string, bool, any)) {
+	const size = 1500 << 20
+	h := newHost(root, "big")
+	defer os.RemoveAll(h.home)
+	src := filepath.Join(root, "big video.mp4")
+	defer os.Remove(src)
+	hash := func(p string) string {
+		f, err := os.Open(p)
+		if err != nil {
+			return err.Error()
+		}
+		defer f.Close()
+		d := sha256.New()
+		io.Copy(d, f)
+		return fmt.Sprintf("%x", d.Sum(nil))
+	}
+	f, _ := os.Create(src)
+	if _, err := io.CopyN(f, rand.Reader, size); err != nil {
+		panic(err)
+	}
+	f.Close()
+	want := hash(src)
+	dl := filepath.Join(root, "downloads-big")
+	defer os.RemoveAll(dl)
+	os.MkdirAll(dl, 0o700)
+	p := open(h, sshdrop, []string{src}, "SSHDROP_TEST_TEXT=~/copy/big video.mp4", "SSHDROP_TEST_DOWNLOADS="+dl)
+	defer p.close()
+	long := func(want string) bool {
+		for range 20 {
+			if p.wait(p.screen, want) {
+				return true
+			}
+		}
+		return false
+	}
+	speed := func(t time.Time) string { return fmt.Sprintf("%.0f MB/s", size/1e6/time.Since(t).Seconds()) }
+
+	t0 := time.Now()
+	p.p.Write([]byte(hotV))
+	p.wait(p.screen, "1.5GB 전송 중")
+	time.Sleep(time.Second)
+	var worst time.Duration
+	for i := range 10 {
+		t := time.Now()
+		p.p.Write([]byte("k"))
+		for len(p.typed()) <= i && time.Since(t) < 5*time.Second {
+			time.Sleep(time.Millisecond)
+		}
+		worst = max(worst, time.Since(t))
+	}
+	got := long("전송 완료")
+	check(fmt.Sprintf("send 1.5 GB (%s, a key takes up to %d ms meanwhile)", speed(t0), worst.Milliseconds()), got && worst < 500*time.Millisecond, p.typed())
+	d := h.list("r-")
+	if len(d) != 1 || hash(d[0]+"/001-big_video.mp4") != want {
+		check("1.5 GB identical on server", false, d)
+		return
+	}
+	check("1.5 GB identical on server", true, nil)
+	os.MkdirAll(filepath.Join(h.home, "copy"), 0o700)
+	os.Rename(d[0]+"/001-big_video.mp4", filepath.Join(h.home, "copy", "big video.mp4"))
+	t0 = time.Now()
+	p.p.Write([]byte(hotD))
+	got = long("저장: big video.mp4")
+	check(fmt.Sprintf("receive 1.5 GB, identical (%s)", speed(t0)), got && hash(filepath.Join(dl, "sshdrop", "big video.mp4")) == want, "")
+}
+
+// receiveTests copies a path on the server and presses Ctrl+Alt+D.
+func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
+	run := func(name, clip string, prepare func(h *host), then func(p *pane, h *host, dl string)) {
+		h := newHost(root, "recv-"+name)
+		dl := filepath.Join(root, "downloads-"+name)
+		os.MkdirAll(dl, 0o700)
+		prepare(h)
+		p := open(h, sshdrop, nil, "SSHDROP_TEST_TEXT="+clip, "SSHDROP_TEST_DOWNLOADS="+dl)
+		defer p.close()
+		p.p.Write([]byte(hotD))
+		then(p, h, filepath.Join(dl, "sshdrop"))
+	}
+	copyTo := func(h *host, name string) {
+		b, _ := os.ReadFile(big)
+		dst := filepath.Join(h.home, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(dst), 0o700)
+		os.WriteFile(dst, b, 0o600)
+	}
+	ls := func(dir string) string {
+		var n []string
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			n = append(n, e.Name())
+		}
+		return strings.Join(n, "|")
+	}
+	var wg sync.WaitGroup
+	for _, f := range []func(){
+		func() {
+			run("one", "● 만들었습니다: `~/out/보고서 최종.pdf`.", func(h *host) { copyTo(h, "out/보고서 최종.pdf") }, func(p *pane, h *host, dl string) {
+				got := p.wait(p.screen, "저장: 보고서 최종.pdf")
+				p.p.Write([]byte(hotD))
+				again := p.wait(p.screen, "보고서 최종 (2).pdf")
+				p.p.Write([]byte("ok"))
+				p.wait(p.typed, "ok")
+				check("receive a file twice: both kept, nothing typed", got && again && ls(dl) == "보고서 최종 (2).pdf|보고서 최종.pdf" && sum(filepath.Join(dl, "보고서 최종.pdf")) == sum(big) && p.typed() == "ok", fmt.Sprintf("%v %v %q %q", got, again, ls(dl), p.typed()))
+				check("receive: file on the server stays", sum(filepath.Join(h.home, "out", "보고서 최종.pdf")) == sum(big), "gone")
+			})
+		},
+		func() {
+			run("many", "~/a.bin\n~/proj", func(h *host) {
+				copyTo(h, "a.bin")
+				copyTo(h, "proj/src/[id] 한글.bin")
+				os.MkdirAll(filepath.Join(h.home, "proj", "empty"), 0o700)
+				for i := range 200 {
+					os.WriteFile(filepath.Join(h.home, "proj", "src", fmt.Sprintf("f%03d.txt", i)), []byte(strings.Repeat("x", i)), 0o600)
+				}
+			}, func(p *pane, h *host, dl string) {
+				got := p.wait(p.screen, "저장: a.bin, proj")
+				same := sum(filepath.Join(dl, "a.bin")) == sum(big) && sum(filepath.Join(dl, "proj", "src", "[id] 한글.bin")) == sum(big)
+				for i := range 200 {
+					n := filepath.Join("proj", "src", fmt.Sprintf("f%03d.txt", i))
+					same = same && sum(filepath.Join(dl, n)) == sum(filepath.Join(h.home, n))
+				}
+				st, err := os.Stat(filepath.Join(dl, "proj", "empty"))
+				check("receive a file and a folder with 201 files", got && same && err == nil && st.IsDir() && ls(dl) == "a.bin|proj", fmt.Sprintf("%v %v %q", got, same, ls(dl)))
+			})
+		},
+		func() {
+			run("missing", "/no/such/file.txt", func(*host) {}, func(p *pane, h *host, dl string) {
+				check("receive: missing file is named", p.wait(p.screen, "서버에 없는 파일입니다: /no/such/file.txt") && ls(dl) == "", ls(dl))
+			})
+		},
+		func() {
+			run("relative", "docs/report.md", func(*host) {}, func(p *pane, h *host, dl string) {
+				check("receive: short path is explained", p.wait(p.screen, "전체 경로") && ls(dl) == "", ls(dl))
+			})
+		},
+		func() {
+			run("cut", "~/big.bin", func(h *host) { copyTo(h, "big.bin"); h.cutOut = 5_000_000 }, func(p *pane, h *host, dl string) {
+				// Elsewhere the session shares the connection and ends too.
+				got := runtime.GOOS != "windows" || p.wait(p.screen, "받지 못함")
+				time.Sleep(time.Second)
+				check("receive: connection lost, no partial file", got && !strings.Contains(ls(dl), "big") && (runtime.GOOS != "windows" || ls(dl) == ""), fmt.Sprintf("%v %q", got, ls(dl)))
+			})
+		},
+		func() {
+			run("cancel", "~/big.bin", func(h *host) { copyTo(h, "big.bin"); h.slowOut = 20 * time.Millisecond }, func(p *pane, h *host, dl string) {
+				p.wait(p.screen, "받는 중 (취소")
+				p.p.Write([]byte(hotX))
+				got := p.wait(p.screen, "취소했습니다")
+				check("receive: cancel leaves nothing", got && ls(dl) == "", fmt.Sprintf("%v %q", got, ls(dl)))
+			})
+		},
+	} {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	wg.Wait()
 }
 
 // setupTest registers a throwaway key on a server that first asks for a password.

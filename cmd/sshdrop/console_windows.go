@@ -70,3 +70,5 @@ func systemKorean() bool {
 	l, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
 	return err == nil && len(l) > 0 && strings.HasPrefix(l[0], "ko")
 }
+
+var downloadDir = func() (string, error) { return windows.KnownFolderPath(windows.FOLDERID_Downloads, 0) }

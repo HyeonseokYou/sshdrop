@@ -61,3 +61,13 @@ func shareConnection(ssh string, args []string) ([]string, func()) {
 	}()
 	return []string{"-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o", "ControlPath=" + dir + "/s"}, func() { os.RemoveAll(dir) }
 }
+
+var downloadDir = func() (string, error) {
+	home, err := os.UserHomeDir()
+	if out, xerr := exec.Command("xdg-user-dir", "DOWNLOAD").Output(); xerr == nil { // its name depends on the language
+		if d := strings.TrimSpace(string(out)); d != "" && d != home {
+			return d, nil
+		}
+	}
+	return home + "/Downloads", err
+}

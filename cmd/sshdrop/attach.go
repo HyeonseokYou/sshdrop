@@ -14,6 +14,7 @@ import (
 type result struct {
 	paths []string
 	what  string // "3 files, 28.9MB"
+	recv  bool   // came from the server: nothing to type
 	err   error
 }
 
@@ -42,6 +43,11 @@ func (a *attach) onKey(key byte, enc string) ([]byte, bool) {
 	case 'v':
 		if a.cancel == nil {
 			a.start(readClipboard)
+		}
+		return nil, true
+	case 'd':
+		if a.cancel == nil {
+			a.fetch()
 		}
 		return nil, true
 	case 'x':
@@ -103,17 +109,53 @@ func (a *attach) start(read reader) {
 		if b.skipped > 0 {
 			what += fmt.Sprintf(tr(" (링크 등 %d개 제외)", " (%d links or special files skipped)"), b.skipped)
 		}
-		a.results <- result{paths, what, err}
+		a.results <- result{paths: paths, what: what, err: err}
+	}()
+}
+
+// fetch gets the files whose path on the server the user has copied.
+func (a *attach) fetch() {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.show(tr("받는 중", "receiving"), time.Hour, 3, 0)
+	go func() {
+		cctx, done := context.WithTimeout(ctx, 5*time.Second)
+		text, err := clipboardText(cctx)
+		done()
+		var paths []string
+		if err == nil {
+			paths, err = remotePaths(text)
+		}
+		if err != nil {
+			a.results <- result{err: err, recv: true}
+			return
+		}
+		saved, skipped, err := receive(ctx, a.ssh, a.conn, a.args, paths, func(n int64) {
+			select {
+			case a.progress <- progress{sizeText(n), -1}:
+			default:
+			}
+		})
+		what := strings.Join(saved, ", ")
+		if len(saved) > 3 {
+			what = fmt.Sprintf(tr("%d개", "%d items"), len(saved))
+		}
+		if skipped > 0 {
+			what += fmt.Sprintf(tr(" (링크 등 %d개 제외)", " (%d links or special files skipped)"), skipped)
+		}
+		a.results <- result{paths: saved, what: what, err: err, recv: true}
 	}()
 }
 
 type progress struct {
 	what string
-	pct  int
+	pct  int // -1 while receiving: the total is not known
 }
 
 func (a *attach) onProgress(p progress) {
-	if a.cancel != nil {
+	if a.cancel != nil && p.pct < 0 {
+		a.show(fmt.Sprintf(tr("%s 받는 중 (취소 Ctrl+Alt+X)", "receiving, %s so far (cancel: Ctrl+Alt+X)"), p.what), time.Hour, 3, 0)
+	} else if a.cancel != nil {
 		a.show(fmt.Sprintf(tr("%s 전송 중 %d%% (취소 Ctrl+Alt+X)", "sending %s, %d%% (cancel: Ctrl+Alt+X)"), p.what, p.pct), time.Hour, 1, p.pct)
 	}
 }
@@ -124,7 +166,16 @@ func (a *attach) finish(r result) []byte {
 	a.cancel = nil
 	if r.err != nil {
 		log.Print("transfer failed: ", logText(r.err))
-		a.show(tr("전송 안 됨: ", "not sent: ")+r.err.Error(), 10*time.Second, 2, 100)
+		msg := tr("전송 안 됨: ", "not sent: ")
+		if r.recv {
+			msg = tr("받지 못함: ", "not received: ")
+		}
+		a.show(msg+r.err.Error(), 10*time.Second, 2, 100)
+		return nil
+	}
+	if r.recv {
+		log.Printf("receive ok items=%d", len(r.paths))
+		a.show(fmt.Sprintf(tr("다운로드 폴더의 sshdrop에 저장: %s", "saved in Downloads/sshdrop: %s"), r.what), 10*time.Second, 0, 0)
 		return nil
 	}
 	log.Printf("transfer ok files=%d auto-insert=%v", len(r.paths), !a.keys.Typed)

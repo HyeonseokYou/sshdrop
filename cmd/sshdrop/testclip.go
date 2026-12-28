@@ -19,6 +19,7 @@ func init() {
 	}
 	clipboardText = func(context.Context) (string, error) { return os.Getenv("SSHDROP_TEST_TEXT"), nil }
 	primaryText = func(context.Context) (string, error) { return "", nil }
+	downloadDir = func() (string, error) { return os.Getenv("SSHDROP_TEST_DOWNLOADS"), nil }
 	if p := os.Getenv("SSHDROP_TEST_DUMP"); p != "" {
 		f, _ := os.Create(p)
 		real := readInput

@@ -224,6 +224,19 @@ if ! test -s SHA256SUMS; then :; elif command -v sha256sum >/dev/null; then sha2
 rm -f SHA256SUMS; cd "$b"
 mv "$t" "$b/ID"; trap - EXIT; echo "SSHDROP-OK $b/ID"`
 
+// remoteCommand prepares a separate, non-interactive ssh connection that runs a
+// shell script on the server of this session. The script has no single quotes.
+func remoteCommand(ctx context.Context, ssh string, shared, args []string, script string) *exec.Cmd {
+	opts, dest := splitArgs(args)
+	argv := append(shared[:len(shared):len(shared)], "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+		"-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no")
+	argv = append(append(argv, opts...), dest, "exec sh -c '"+script+"'")
+	cmd := exec.CommandContext(ctx, ssh, argv...)
+	cmd.WaitDelay = 3 * time.Second
+	detach(cmd)
+	return cmd
+}
+
 // upload streams a batch over a separate, non-interactive ssh connection and
 // returns the absolute paths on the server. shared holds extra ssh options that
 // reuse the connection of the terminal session, where that is possible.
@@ -231,13 +244,7 @@ func upload(ctx context.Context, ssh string, shared, args []string, b *batch, pr
 	var rnd [4]byte
 	rand.Read(rnd[:])
 	id := fmt.Sprintf("r-%s-%x", time.Now().Format("20060102-150405"), rnd)
-	opts, dest := splitArgs(args)
-	argv := append(shared[:len(shared):len(shared)], "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-		"-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no")
-	argv = append(append(argv, opts...), dest, "exec sh -c '"+strings.ReplaceAll(script, "ID", id)+"'")
-	cmd := exec.CommandContext(ctx, ssh, argv...)
-	cmd.WaitDelay = 3 * time.Second
-	detach(cmd)
+	cmd := remoteCommand(ctx, ssh, shared, args, strings.ReplaceAll(script, "ID", id))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	in, err := cmd.StdinPipe()
