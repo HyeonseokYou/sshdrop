@@ -66,7 +66,8 @@ func remotePaths(text string) ([]string, error) {
 }
 
 // The paths arrive on stdin, so no quoting can go wrong. Links are followed only
-// when plain files were asked for. No single quotes.
+// when plain files were asked for. No single quotes. The sh of macOS (bash 3.2)
+// needs balanced parentheses in a case inside $( ).
 //
 // lookup finds a relative path from the working folders of the user's own
 // processes, such as Claude Code or a shell: first in them, then in the folders
@@ -82,7 +83,7 @@ if test -z "$hits"; then
 hits=$(echo "$dirs" | while IFS= read -r d; do while test -n "$d"; do d=${d%/*}; if test -n "$d" && test -e "$d/$1"; then echo "$d/$1"; fi; done; done | real)
 fi
 if test -z "$hits" && test -n "$dirs"; then
-hits=$(want=$1; IFS=$nl; set -f; set -- $dirs; unset IFS; { st=0; timeout 20 find "$@" \( -name node_modules -o -name .git -o -name .cache \) -prune -o -print 2>/dev/null || st=$?; if test $st = 124; then echo "SSHDROP-SLOW $want" >&2; fi; } | grep -F -- "/$want" | while IFS= read -r f; do case "$f" in */"$want") echo "$f";; esac; done | real)
+hits=$(want=$1; IFS=$nl; set -f; set -- $dirs; unset IFS; { st=0; timeout 20 find "$@" \( -name node_modules -o -name .git -o -name .cache \) -prune -o -print 2>/dev/null || st=$?; if test $st = 124; then echo "SSHDROP-SLOW $want" >&2; fi; } | grep -F -- "/$want" | while IFS= read -r f; do case "$f" in (*/"$want") echo "$f";; esac; done | real)
 fi
 echo "$hits"
 }
