@@ -50,16 +50,19 @@ func shareConnection(ssh string, args []string) ([]string, func()) {
 	if err != nil {
 		return nil, none
 	}
-	// Closing the terminal window kills us before deferred calls run. Exiting
-	// closes the pty, which hangs up ssh.
+	return []string{"-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o", "ControlPath=" + dir + "/s"}, func() { os.RemoveAll(dir) }
+}
+
+// onHangup: closing the terminal window kills us before deferred calls run.
+// Exiting closes the pty, which hangs up ssh.
+func onHangup(cleanup func()) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM)
 	go func() {
 		s := <-sig
-		os.RemoveAll(dir)
+		cleanup()
 		os.Exit(128 + int(s.(syscall.Signal)))
 	}()
-	return []string{"-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o", "ControlPath=" + dir + "/s"}, func() { os.RemoveAll(dir) }
 }
 
 var downloadDir = func() (string, error) {

@@ -22,10 +22,11 @@ func TestHangupRemovesControlDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, _ := shareConnection(ssh, []string{"-F", "none", "user@127.0.0.1"})
+		conn, unshare := shareConnection(ssh, []string{"-F", "none", "user@127.0.0.1"})
 		if len(conn) == 0 {
 			t.Fatal("connection is not shared")
 		}
+		onHangup(unshare)
 		fmt.Println(path.Dir(strings.TrimPrefix(conn[len(conn)-1], "ControlPath=")))
 		time.Sleep(time.Minute)
 		return

@@ -39,8 +39,10 @@ func run() int {
 	if len(os.Args) > 2 && os.Args[1] == "setup" {
 		return setup(ssh, os.Args[2:])
 	}
-	conn, cleanup := shareConnection(ssh, os.Args[1:])
+	conn, unshare := shareConnection(ssh, os.Args[1:])
+	cleanup := func() { endReceive(); unshare() } // the download uses the shared connection
 	defer cleanup()
+	onHangup(cleanup)
 	argv := append([]string{ssh}, conn...)
 	argv = append(argv, os.Args[1:]...)
 	_, name := splitArgs(os.Args[1:])

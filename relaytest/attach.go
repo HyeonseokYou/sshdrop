@@ -622,6 +622,11 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 		dst := filepath.Join(h.home, filepath.FromSlash(name))
 		os.MkdirAll(filepath.Dir(dst), 0o700)
 		os.WriteFile(dst, b, 0o600)
+		if runtime.GOOS == "darwin" { // bsdtar would add a "._" file for the attribute
+			if err := exec.Command("xattr", "-w", "user.sshdrop", "x", dst).Run(); err != nil {
+				panic(err)
+			}
+		}
 	}
 	ls := func(dir string) string {
 		var n []string
@@ -630,6 +635,16 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 			n = append(n, e.Name())
 		}
 		return strings.Join(n, "|")
+	}
+	gone := func(dir string) bool { // empty, and not filled again
+		for i := 0; i < 50; i++ {
+			time.Sleep(100 * time.Millisecond)
+			if ls(dir) == "" {
+				time.Sleep(500 * time.Millisecond)
+				return ls(dir) == ""
+			}
+		}
+		return false
 	}
 	var wg sync.WaitGroup
 	for _, f := range []func(){
@@ -688,6 +703,34 @@ func receiveTests(root, sshdrop, big string, check func(string, bool, any)) {
 				got := p.wait(p.screen, "취소했습니다")
 				check("receive: cancel leaves nothing", got && ls(dl) == "", fmt.Sprintf("%v %q", got, ls(dl)))
 			})
+		},
+		func() {
+			if runtime.GOOS != "windows" {
+				run("hup", "~/big.bin", func(h *host) { copyTo(h, "big.bin"); h.slowOut = 20 * time.Millisecond }, func(p *pane, h *host, dl string) {
+					got := p.wait(p.screen, "받는 중 (취소")
+					p.p.Close()
+					check("receive: window closed, nothing left", got && gone(dl), fmt.Sprintf("%v %q", got, ls(dl)))
+				})
+			}
+		},
+		func() {
+			if runtime.GOOS != "windows" {
+				run("hup-many", "~/proj", func(h *host) {
+					for i := range 4000 {
+						dir := filepath.Join(h.home, "proj", fmt.Sprintf("d%02d", i/100))
+						os.MkdirAll(dir, 0o700)
+						os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%02d", i%100)), []byte("x"), 0o600)
+					}
+				}, func(p *pane, h *host, dl string) {
+					got := false // closed while files are being written
+					for end := time.Now().Add(20 * time.Second); !got && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+						m, _ := filepath.Glob(filepath.Join(dl, ".part-*", "proj"))
+						got = len(m) > 0
+					}
+					p.p.Close()
+					check("receive: window closed among many small files, nothing left", got && gone(dl), fmt.Sprintf("%v %q", got, ls(dl)))
+				})
+			}
 		},
 	} {
 		wg.Add(1)

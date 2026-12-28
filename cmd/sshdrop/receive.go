@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -199,7 +200,18 @@ if ! test -r "$p"; then echo "SSHDROP-DENIED $p" >&2; exit 3; fi
 if test -d "$p"; then follow=; fi
 set -- "$@" -C "$(cd "$(dirname "$p")" && pwd)" "./$(basename "$p")"
 done
-echo SSHDROP-BEGIN; exec tar -cf - $follow "$@"`
+echo SSHDROP-BEGIN; export COPYFILE_DISABLE=1; exec tar -cf - $follow "$@"`
+
+// stopReceive cancels the latest download and waits for it to clean up.
+var stopReceive atomic.Pointer[func()]
+
+// endReceive is for exits that would not wait for receive. Removing its folder
+// while it is still writing would not work: the files come back.
+func endReceive() {
+	if stop := stopReceive.Load(); stop != nil {
+		(*stop)()
+	}
+}
 
 // receive copies files from the server into the download folder and returns
 // what arrived. Nothing appears there until everything is complete.
@@ -212,6 +224,18 @@ func receive(ctx context.Context, ssh string, shared, args []string, want []requ
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", tr("저장할 폴더를 만들 수 없습니다", "cannot create the download folder"), err)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	defer cancel()
+	defer close(done) // runs after part is removed
+	stop := func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second): // a hung disk must not keep us alive
+		}
+	}
+	stopReceive.Store(&stop)
 	part, err := os.MkdirTemp(root, ".part-")
 	if err != nil {
 		return nil, 0, err
