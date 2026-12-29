@@ -21,9 +21,7 @@ type result struct {
 // attach owns the transfer state of this pane. Every method runs on the input
 // goroutine, so a path can only ever reach the pane that asked for it.
 type attach struct {
-	ssh  string
-	args []string
-	conn []string // options that share the session's connection
+	srv  *server // used by one transfer at a time
 	name string
 	scr  *screen
 	keys *Filter
@@ -146,11 +144,16 @@ func (a *attach) start(read reader) {
 				return
 			}
 		}
-		paths, err := upload(ctx, a.ssh, a.conn, a.args, b, conf.keepDays, func(pct int) {
+		var paths []string
+		send := func(pct int) {
 			select { // drop updates rather than slow the transfer down
 			case a.progress <- progress{what, pct}:
 			default:
 			}
+		}
+		err = a.srv.try(ctx, func() (err error) {
+			paths, err = a.srv.upload(ctx, b, conf.keepDays, send)
+			return
 		})
 		if b.skipped > 0 {
 			what += fmt.Sprintf(tr(" (링크 등 %d개 제외)", " (%d links or special files skipped)"), b.skipped)
@@ -177,11 +180,17 @@ func (a *attach) fetch() {
 			a.results <- result{err: err, recv: true}
 			return
 		}
-		saved, skipped, err := receive(ctx, a.ssh, a.conn, a.args, paths, func(n int64) {
+		var saved []string
+		skipped := 0
+		got := func(n int64) {
 			select {
 			case a.progress <- progress{sizeText(n), -1}:
 			default:
 			}
+		}
+		err = a.srv.try(ctx, func() (err error) {
+			saved, skipped, err = a.srv.receive(ctx, paths, got)
+			return
 		})
 		what := strings.Join(saved, ", ")
 		if len(saved) > 3 {

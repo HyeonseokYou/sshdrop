@@ -22,8 +22,13 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	const text = "sshdrop 전송 시험\n"
-	paths, err := upload(context.Background(), ssh, nil, strings.Fields(target), &batch{roots: []string{"001-sshdrop_시험.txt"}, files: []source{{name: "001-sshdrop_시험.txt", size: int64(len(text)), mode: 0o600,
-		open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }}}}, 7, func(int) {})
+	srv := &server{ssh: ssh, args: strings.Fields(target)}
+	var paths []string
+	err = srv.try(context.Background(), func() (err error) {
+		paths, err = srv.upload(context.Background(), &batch{roots: []string{"001-sshdrop_시험.txt"}, files: []source{{name: "001-sshdrop_시험.txt", size: int64(len(text)), mode: 0o600,
+			open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }}}}, 7, func(int) {})
+		return
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +37,16 @@ func TestLive(t *testing.T) {
 	old := downloadDir
 	downloadDir = func() (string, error) { return dir, nil }
 	defer func() { downloadDir = old }()
-	rel := paths[0][strings.Index(paths[0], "inbox/"):]
+	rel := paths[0]
+	if !srv.windows { // looked up from the working folders
+		rel = rel[strings.Index(rel, "inbox/"):]
+	}
+	want, err := remotePaths("저장: " + rel + "에 저장했습니다")
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	saved, _, err := receive(context.Background(), ssh, nil, strings.Fields(target), []request{newRequest(rel + "에 저장했습니다")}, func(int64) {})
+	saved, _, err := srv.receive(context.Background(), want, func(int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}

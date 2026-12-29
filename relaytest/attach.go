@@ -33,6 +33,7 @@ type host struct {
 	cutOut   int64         // drop the connection after sending this many bytes
 	slowOut  time.Duration // per write, to make receiving slow
 	path     string        // searched before the real tools
+	windows  string        // "cmd" or "powershell": a Windows server with this shell
 	panes    map[string]*pane
 	password string // if set, log in with this or a key in authorized_keys
 	mu       sync.Mutex
@@ -165,6 +166,10 @@ func (o *outgoing) Write(b []byte) (int, error) {
 }
 
 func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
+	if h.windows != "" {
+		h.run(conn, ch, windowsShell(h, line))
+		return
+	}
 	sh := "/bin/sh"
 	if runtime.GOOS == "windows" {
 		sh = `C:\Program Files\Git\usr\bin\sh.exe`
@@ -175,6 +180,10 @@ func (h *host) exec(conn ssh.Conn, ch ssh.Channel, line string) {
 		home = "/" + strings.ToLower(home[:1]) + home[2:]
 	}
 	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+h.path+filepath.Dir(sh)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h.run(conn, ch, cmd)
+}
+
+func (h *host) run(conn ssh.Conn, ch ssh.Channel, cmd *exec.Cmd) {
 	stdin, _ := cmd.StdinPipe() // like sshd, do not wait for the client to finish sending
 	go func() {
 		io.Copy(stdin, &limited{r: ch, h: h, kill: func() { conn.Close() }})
@@ -557,6 +566,10 @@ func attachTests(sshdrop, root string) bool {
 			check("server disk full: clear message, nothing left", got && p.typed() == "" && len(h.list("r-"))+len(h.list(".tmp-")) == 0, fmt.Sprintf("%v %q %v", got, p.typed(), h.list("*")))
 		},
 	}
+	if only == "windows" {
+		windowsServerTests(root, sshdrop, pdf, big, empty, check)
+		return ok
+	}
 	if only == "big" {
 		bigTest(root, sshdrop, check)
 		return ok
@@ -575,6 +588,7 @@ func attachTests(sshdrop, root string) bool {
 		go func() { defer wg.Done(); c() }()
 	}
 	wg.Wait()
+	windowsServerTests(root, sshdrop, pdf, big, empty, check)
 	check(manyPanes(root, sshdrop, mk))
 	return ok
 }

@@ -32,7 +32,9 @@ func TestRemotePaths(t *testing.T) {
 		"":                                             "",
 		"/":                                            "",
 		"/a/x.txt\n/b/x.txt":                           "",
-		`C:\Users\u\a.txt`:                             "",
+		`C:\Users\u\a b.txt`:                           "C:/Users/u/a b.txt",
+		`docs\a.md`:                                    "docs/a.md",
+		`\\nas\share\a.txt`:                            "",
 	} {
 		rs, err := remotePaths(in)
 		var got []string
@@ -128,6 +130,8 @@ func TestRemotePathsWithWordsAround(t *testing.T) {
 		"navy-server/docs/status.m\n  d":       "navy-server/docs/status.md",
 		"docs/status.md\n에 저장했습니다":             "docs/status.md",
 		"결과: docs/out 폴더":                      "docs/out",
+		"● 저장: C:\\Users\\u\\보고서.pdf에 저장했습니다":  "C:/Users/u/보고서.pdf",
+		"Write(D:\\work\\a.md)":                "D:/work/a.md",
 		"status.md에":                           "status.md",
 		"docs/status.md, docs/plan.md":         "docs/status.md|docs/plan.md",
 		"docs/status.md와 docs/plan.md를 만들었습니다": "docs/status.md|docs/plan.md",
@@ -165,5 +169,18 @@ func TestRemotePathsWithWordsAround(t *testing.T) {
 	rs, _ := remotePaths("비밀/계약서 원본.pdf에 저장")
 	if s := shape(rs); s != "relative,extra-text,spaces" {
 		t.Errorf("shape %q", s)
+	}
+}
+
+func TestPowershellFitsCmd(t *testing.T) {
+	for name, script := range map[string]string{"upload": winUpload, "send": winSend, "add key": winAddKey} {
+		if n := len(powershell(script)); n > 7900 {
+			t.Errorf("%s: %d characters, cmd allows 8191", name, n)
+		}
+	}
+	for name, script := range map[string]string{"upload": script, "send": sendScript} {
+		if strings.Contains(script, "'") {
+			t.Errorf("%s: a single quote ends the sh command", name)
+		}
 	}
 }

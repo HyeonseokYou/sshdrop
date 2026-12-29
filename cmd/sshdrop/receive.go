@@ -23,6 +23,8 @@ var (
 	hasExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
 	// A path up to its extension, and then text that cannot belong to it.
 	upToExt    = regexp.MustCompile(`^(.*?\.[A-Za-z][A-Za-z0-9]{0,7})(?:[^A-Za-z0-9./_-].*)?$`)
+	winPath    = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	winStart   = regexp.MustCompile("(?:^|[^A-Za-z0-9])([A-Za-z]:/)")
 	lineNumber = regexp.MustCompile(`(:\d+){1,2}$`) // file.go:12
 )
 
@@ -37,6 +39,13 @@ const (
 type request []string
 
 func newRequest(line string) request {
+	if winPath.MatchString(line) { // the colon after the drive is not punctuation
+		r := newRequest(line[2:])
+		for i := range r {
+			r[i] = line[:2] + r[i]
+		}
+		return r
+	}
 	r := request{line}
 	add := func(p string) {
 		if p = strings.Trim(p, quotes+frame); p != "" && p != r[len(r)-1] {
@@ -63,9 +72,12 @@ func newRequest(line string) request {
 func remotePaths(text string) ([]request, error) {
 	nothing := errors.New(tr("서버 파일의 경로를 먼저 복사하세요 (마우스로 선택한 뒤 Ctrl+Shift+C)", "copy the path of a file on the server first"))
 	isPath := func(s string) bool { return strings.Contains(s, "/") || upToExt.MatchString(s) }
-	isFull := func(s string) bool { return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") }
+	isFull := func(s string) bool {
+		return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") || winPath.MatchString(s)
+	}
 	var lines []string
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
+		line = strings.ReplaceAll(line, `\`, "/") // a Windows server takes both
 		line = strings.TrimLeft(line, quotes+frame+"([-*@")
 		line = strings.TrimRight(line, quotes+frame+".,;:)]*")
 		line = lineNumber.ReplaceAllString(line, "")
@@ -76,10 +88,13 @@ func remotePaths(text string) ([]request, error) {
 			lines[n-1] += line
 			continue
 		}
+		if m := winStart.FindStringSubmatchIndex(line); m != nil && !isFull(line) && !strings.Contains(line, "://") {
+			line = line[m[2]:]
+		}
 		if m := pathStart.FindStringSubmatchIndex(line); !isFull(line) && m != nil && !strings.Contains(line, "://") { // "Saved to: /a/b"
 			line = strings.TrimRight(line[m[2]:], quotes)
 		}
-		if !isPath(line) || strings.Contains(line, "://") || strings.Contains(line, `\`) {
+		if !isPath(line) || strings.Contains(line, "://") || strings.HasPrefix(line, "//") {
 			return nil, nothing
 		}
 		lines = append(lines, strings.TrimPrefix(line, "./"))
@@ -121,7 +136,7 @@ func shape(rs []request) string {
 	var out []string
 	for _, r := range rs {
 		s := "relative"
-		if strings.HasPrefix(r[0], "/") || strings.HasPrefix(r[0], "~/") {
+		if strings.HasPrefix(r[0], "/") || strings.HasPrefix(r[0], "~/") || winPath.MatchString(r[0]) {
 			s = "full"
 		}
 		if !hasExt.MatchString(r[len(r)-1]) {
@@ -203,7 +218,7 @@ echo SSHDROP-BEGIN; exec tar -cf - $follow "$@"`
 
 // receive copies files from the server into the download folder and returns
 // what arrived. Nothing appears there until everything is complete.
-func receive(ctx context.Context, ssh string, shared, args []string, want []request, progress func(int64)) (saved []string, skipped int, err error) {
+func (s *server) receive(ctx context.Context, want []request, progress func(int64)) (saved []string, skipped int, err error) {
 	root, err := downloadDir()
 	if err == nil {
 		root = filepath.Join(root, "sshdrop")
@@ -218,7 +233,11 @@ func receive(ctx context.Context, ssh string, shared, args []string, want []requ
 	}
 	defer os.RemoveAll(part)
 
-	cmd := remoteCommand(ctx, ssh, shared, args, sendScript)
+	line := posix(sendScript)
+	if s.windows {
+		line = powershell(winSend)
+	}
+	cmd := s.command(ctx, line)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	var in strings.Builder
@@ -246,7 +265,9 @@ func receive(ctx context.Context, ssh string, shared, args []string, want []requ
 		if strings.TrimSpace(l) == "SSHDROP-SLOW" {
 			return nil, 0, errors.New(tr("찾는 데 너무 오래 걸립니다. 전체 경로를 복사하세요", "searching took too long; copy the full path"))
 		}
-		if p, ok := strings.CutPrefix(l, "SSHDROP-MISSING "); ok {
+		if p, ok := strings.CutPrefix(l, "SSHDROP-MISSING "); ok && s.windows && !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") && !winPath.MatchString(p) {
+			return nil, 0, &fileError{tr("Windows 서버에서는 C:\\로 시작하는 전체 경로를 복사하세요", "on a Windows server, copy the full path, starting with C:\\"), strings.TrimSpace(p)}
+		} else if ok {
 			return nil, 0, &fileError{tr("서버에 없는 파일입니다", "not found on the server"), strings.TrimSpace(p)}
 		}
 		if p, ok := strings.CutPrefix(l, "SSHDROP-MANY "); ok {

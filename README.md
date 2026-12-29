@@ -58,7 +58,7 @@ On macOS, Option must send Esc for the shortcuts to work:
 sshdrop setup -p 2222 user@host
 ```
 
-This puts your public key on the server, asking for your password once. It creates a key if you have none, and changes nothing if the server already accepts your key.
+This puts your public key on the server, asking for your password once. On a Windows server, an administrator's key goes into the list that all administrator accounts share, because that is where OpenSSH for Windows looks. It creates a key if you have none, and changes nothing if the server already accepts your key.
 
 **On Windows, sending files needs this.** Logging in with a password works, but uploads use a second connection in the background, which has nowhere to ask. On Linux and macOS uploads share the connection you already opened, so passwords and MFA work without a key.
 
@@ -72,7 +72,7 @@ Saved the report to /home/user/project/report.pdf
 
 The file lands in `Downloads/sshdrop` on your computer. Nothing is opened, and a file with the same name is never replaced: you get `report (2).pdf`. Folders work too, and so do several paths, one per line. The original stays on the server.
 
-Short paths such as `docs/report.pdf` work on Linux servers: sshdrop looks in the folders where your own programs on that server are working, then above and below them, and last in your whole home folder. Words selected along with the path, as in `Write(docs/report.pdf)`, are ignored. If the same path exists in several projects, nothing is copied and you are asked for the full path. Other servers need the full path.
+Short paths such as `docs/report.pdf` work on Linux servers: sshdrop looks in the folders where your own programs on that server are working, then above and below them, and last in your whole home folder. Words selected along with the path, as in `Write(docs/report.pdf)`, are ignored. If the same path exists in several projects, nothing is copied and you are asked for the full path. On other servers, Windows included, copy the full path, such as `C:\Users\me\report.pdf`.
 
 On Windows a message box tells you why a file could not be received; elsewhere look at the tab title.
 
@@ -90,7 +90,7 @@ Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>
 - Spaces and special characters in the names of what you send become `_`. Names inside a folder stay as they are.
 - If you `ssh` onward from the server, files still go to the **first** server.
 
-The server needs `sh`, `tar`, `find` and `sha256sum` or `shasum`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
+Nothing has to be installed on the server. Linux and macOS servers need `sh`, `tar`, `find` and `sha256sum` or `shasum`. Windows servers need OpenSSH Server, PowerShell and `tar`, which come with Windows 10 and later; there the folder is `%USERPROFILE%\.sshdrop\inbox`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
 
 A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see, or file names, and is cleared when it passes 1 MB.
 

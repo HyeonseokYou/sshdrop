@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -230,23 +229,9 @@ if ! test -s SHA256SUMS; then :; elif command -v sha256sum >/dev/null; then sha2
 rm -f SHA256SUMS; cd "$b"
 mv "$t" "$b/ID"; trap - EXIT; echo "SSHDROP-OK $b/ID"`
 
-// remoteCommand prepares a separate, non-interactive ssh connection that runs a
-// shell script on the server of this session. The script has no single quotes.
-func remoteCommand(ctx context.Context, ssh string, shared, args []string, script string) *exec.Cmd {
-	opts, dest := splitArgs(args)
-	argv := append(shared[:len(shared):len(shared)], "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-		"-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no")
-	argv = append(append(argv, opts...), dest, "exec sh -c '"+script+"'")
-	cmd := exec.CommandContext(ctx, ssh, argv...)
-	cmd.WaitDelay = 3 * time.Second
-	detach(cmd)
-	return cmd
-}
-
 // upload streams a batch over a separate, non-interactive ssh connection and
-// returns the absolute paths on the server. shared holds extra ssh options that
-// reuse the connection of the terminal session, where that is possible.
-func upload(ctx context.Context, ssh string, shared, args []string, b *batch, keepDays int, progress func(pct int)) ([]string, error) {
+// returns the absolute paths on the server.
+func (s *server) upload(ctx context.Context, b *batch, keepDays int, progress func(pct int)) ([]string, error) {
 	var rnd [4]byte
 	rand.Read(rnd[:])
 	id := fmt.Sprintf("r-%s-%x", time.Now().Format("20060102-150405"), rnd)
@@ -254,7 +239,12 @@ func upload(ctx context.Context, ssh string, shared, args []string, b *batch, ke
 		id += fmt.Sprintf("-k%d", keepDays)
 	}
 	need := b.size()/1024 + int64(len(b.files))*4 // blocks are rounded up
-	cmd := remoteCommand(ctx, ssh, shared, args, strings.NewReplacer("ID", id, "NEED", fmt.Sprint(need)).Replace(script))
+	fill := strings.NewReplacer("ID", id, "NEED", fmt.Sprint(need))
+	line, sep := posix(fill.Replace(script)), "/"
+	if s.windows {
+		line, sep = powershell(fill.Replace(winUpload)), `\`
+	}
+	cmd := s.command(ctx, line)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	in, err := cmd.StdinPipe()
@@ -288,12 +278,16 @@ func upload(ctx context.Context, ssh string, shared, args []string, b *batch, ke
 	}
 	for _, line := range strings.Split(stdout.String(), "\n") {
 		dir, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "SSHDROP-OK ")
-		if !ok || !strings.HasPrefix(dir, "/") || strings.ContainsFunc(dir, unicode.IsControl) {
+		if !ok || !strings.HasPrefix(dir, "/") && !(s.windows && winPath.MatchString(dir)) || strings.ContainsFunc(dir, unicode.IsControl) {
 			continue
 		}
 		var out []string
 		for _, name := range b.roots {
-			out = append(out, dir+"/"+name)
+			p := dir + sep + name
+			if strings.Contains(p, " ") { // a user name with a space
+				p = `"` + p + `"`
+			}
+			out = append(out, p)
 		}
 		return out, nil
 	}
@@ -402,5 +396,5 @@ func explain(stderr string, err error) error {
 	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
 		return &serverError{l}
 	}
-	return err
+	return &serverError{err.Error()}
 }

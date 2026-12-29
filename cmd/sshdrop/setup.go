@@ -61,8 +61,14 @@ func setup(ssh string, args []string) int {
 	say("공개키를 %s에 등록합니다. 비밀번호를 물으면 입력하세요.", "Adding your public key to %s. Enter your password if asked.", dest)
 	// No single quotes. The key arrives on stdin and is added only once.
 	const add = `umask 077; mkdir -p "$HOME/.ssh" && read -r k && f="$HOME/.ssh/authorized_keys" && { grep -qxF "$k" "$f" 2>/dev/null || { echo; echo "$k"; } >> "$f"; }`
+	line := posix(add)
+	// The server names its system before anyone logs in.
+	probe := append([]string{"-v", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlPath=none"}, opts...)
+	if out, _ := exec.Command(ssh, append(probe, dest, "exit")...).CombinedOutput(); strings.Contains(string(out), "remote software version OpenSSH_for_Windows") {
+		line = powershell(winAddKey)
+	}
 	a := append([]string{"-T", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"}, opts...)
-	if err := run(pub+"\n", ssh, append(a, dest, "exec sh -c '"+add+"'")...); err != nil {
+	if err := run(pub+"\n", ssh, append(a, dest, line)...); err != nil {
 		return fail(tr("등록하지 못했습니다:", "could not add the key:"), err)
 	}
 	if locked {

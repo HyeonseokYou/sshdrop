@@ -99,7 +99,7 @@ func run() int {
 	}()
 	go func() { // the only writer to the pty
 		f := &Filter{}
-		a := &attach{ssh: ssh, args: os.Args[1:], conn: conn, name: name, scr: scr, keys: f,
+		a := &attach{srv: &server{ssh: ssh, args: os.Args[1:], shared: conn}, name: name, scr: scr, keys: f,
 			results: make(chan result), progress: make(chan progress, 1), asks: make(chan string)}
 		f.On, f.OnPaste = a.onKey, a.onPaste
 		tick := time.Tick(500 * time.Millisecond)
