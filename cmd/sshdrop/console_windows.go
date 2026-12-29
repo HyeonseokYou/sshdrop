@@ -66,6 +66,9 @@ func detach(cmd *exec.Cmd) {
 // shareConnection: OpenSSH for Windows cannot share a connection.
 func shareConnection(string, []string) ([]string, func()) { return nil, func() {} }
 
+// onHangup: nothing is cleaned up when the window is closed on Windows.
+func onHangup(func()) {}
+
 func systemKorean() bool {
 	l, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
 	return err == nil && len(l) > 0 && strings.HasPrefix(l[0], "ko")
