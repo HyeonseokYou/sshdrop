@@ -50,7 +50,7 @@ func (a *attach) onKey(key byte, enc string) ([]byte, bool) {
 			a.reply(a.answer, true)
 		}
 		return nil, true
-	case 'd':
+	case 'g', 'd': // Ubuntu keeps Ctrl+Alt+D for itself
 		if a.cancel == nil {
 			a.fetch()
 		}
@@ -122,7 +122,7 @@ func (a *attach) start(read reader) {
 	go func() {
 		b, err := read(ctx)
 		if ctx.Err() != nil {
-			err = errors.New(tr("취소했습니다", "cancelled"))
+			err = errCancelled
 		}
 		if err != nil {
 			a.results <- result{err: err}
@@ -140,7 +140,7 @@ func (a *attach) start(read reader) {
 			case <-ctx.Done():
 			}
 			if !yes {
-				a.results <- result{err: errors.New(tr("취소했습니다", "cancelled"))}
+				a.results <- result{err: errCancelled}
 				return
 			}
 		}
@@ -226,6 +226,10 @@ func (a *attach) finish(r result) []byte {
 		msg := tr("전송 안 됨: ", "not sent: ")
 		if r.recv {
 			msg = tr("받지 못함: ", "not received: ")
+		}
+		if errors.Is(r.err, errNoKey) {
+			a.askSetup()
+		} else if !errors.Is(r.err, errCancelled) {
 			popup(msg + r.err.Error())
 		}
 		a.show(msg+r.err.Error(), 10*time.Second, 2, 100)
@@ -245,6 +249,18 @@ func (a *attach) finish(r result) []byte {
 	}
 	a.show(fmt.Sprintf(tr("%s 전송 완료", "sent %s"), r.what), 5*time.Second, 0, 0)
 	return a.scr.pasted(text)
+}
+
+// askSetup offers to add the missing key. The session keeps running meanwhile.
+func (a *attach) askSetup() {
+	args := a.srv.args
+	popupAsk(tr("이 서버에 SSH 키가 등록되어 있지 않아 파일을 주고받을 수 없습니다.\n\n지금 등록할까요? 새 창에서 비밀번호를 한 번만 입력하면 됩니다.\n끝나면 이 창에서 다시 시도하세요.",
+		"This server does not have your SSH key, so files cannot be sent or received.\n\nAdd it now? You enter your password once, in a new window.\nThen try again here."), func(yes bool) {
+		if yes {
+			log.Print("setup window")
+			openSetup(args)
+		}
+	})
 }
 
 // show puts a status in the tab title, plus the tab progress ring on Windows

@@ -262,7 +262,7 @@ func (s *server) upload(ctx context.Context, b *batch, keepDays int, progress fu
 	in.Close()
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
-		return nil, errors.New(tr("취소했습니다", "cancelled"))
+		return nil, errCancelled
 	}
 	var local *fileError
 	if errors.As(sendErr, &local) {
@@ -293,6 +293,11 @@ func (s *server) upload(ctx context.Context, b *batch, keepDays int, progress fu
 	}
 	return nil, errors.New(tr("서버가 완료를 확인해 주지 않았습니다", "the server did not confirm the transfer"))
 }
+
+var (
+	errCancelled = errors.New(tr("취소했습니다", "cancelled"))
+	errNoKey     = errors.New(tr("이 서버에 SSH 키가 등록되어 있지 않습니다. 등록: sshdrop setup 계정@주소", "this server does not have your SSH key; add it with: sshdrop setup user@host"))
+)
 
 // fileError and serverError carry text that may name a file. The user sees it;
 // the log must not, so it goes through logText.
@@ -386,7 +391,7 @@ func send(w io.Writer, b *batch, progress func(int)) error {
 func explain(stderr string, err error) error {
 	switch {
 	case strings.Contains(stderr, "Permission denied ("):
-		return errors.New(tr("SSH 키를 등록하세요: sshdrop setup 계정@주소", "no SSH key on this server; run: sshdrop setup user@host"))
+		return errNoKey
 	case strings.Contains(stderr, "Host key verification failed"):
 		return errors.New(tr("서버 지문을 확인할 수 없습니다", "the server's host key could not be verified"))
 	case strings.Contains(stderr, "No space left"):

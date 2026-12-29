@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
@@ -93,4 +94,27 @@ func messageBox(msg string, flags uint32) int32 {
 	}
 	n, _ := windows.MessageBox(0, text, title, flags|windows.MB_SETFOREGROUND)
 	return n
+}
+
+// openSetup adds the key in a new console window, where ssh can ask for the
+// password.
+var openSetup = func(args []string) {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{self, "setup"}, args...)))
+	if err != nil {
+		return
+	}
+	// Not os/exec: it would connect the new window to NUL instead of its console.
+	os.Setenv("SSHDROP_WAIT", "1")
+	defer os.Unsetenv("SSHDROP_WAIT")
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	if windows.CreateProcess(nil, line, nil, nil, false, windows.CREATE_NEW_CONSOLE, nil, nil, &si, &pi) == nil {
+		windows.CloseHandle(pi.Thread)
+		windows.CloseHandle(pi.Process)
+	}
 }

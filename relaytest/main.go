@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -240,6 +241,16 @@ func main() {
 		return
 	}
 	sshBin, sshdrop := os.Args[1], os.Args[2]
+	// Settings of our own: the server here takes one connection only, and the
+	// user's list of servers must stay as it is.
+	conf, err := os.MkdirTemp("", "relaytest-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(conf)
+	os.MkdirAll(filepath.Join(conf, "sshdrop"), 0o700)
+	os.WriteFile(filepath.Join(conf, "sshdrop", "config"), []byte("offer-setup=no\n"), 0o600)
+	os.Setenv("APPDATA", conf)
 	names := []string{"plain ssh", "sshdrop bundled", "sshdrop inbox"}
 	argvs := [][]string{{sshBin}, {sshdrop}, {sshdrop, "--inbox"}}
 	got := make([]map[string]string, 3)

@@ -258,7 +258,7 @@ func (s *server) receive(ctx context.Context, want []request, progress func(int6
 	}
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
-		return nil, 0, errors.New(tr("취소했습니다", "cancelled"))
+		return nil, 0, errCancelled
 	}
 	for _, l := range strings.Split(stderr.String(), "\n") {
 		// An unfinished search may have missed another file of that name.

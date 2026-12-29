@@ -264,7 +264,7 @@ func (p *pane) wait(get func() string, want string) bool {
 func (p *pane) app(s string) { p.ch.Write([]byte(s)); time.Sleep(200 * time.Millisecond) }
 func (p *pane) close()       { p.ch.Close(); p.p.Wait(); p.p.Close() }
 
-const hotV, hotI, hotX, hotD = "\x1b[118;7u", "\x1b\x09", "\x1b\x18", "\x1b\x04"
+const hotV, hotI, hotX, hotD = "\x1b[118;7u", "\x1b\x09", "\x1b\x18", "\x1b\x07"
 
 // list returns the transfer folders whose name starts with prefix.
 func (h *host) list(prefix string) []string {
@@ -388,7 +388,7 @@ func attachTests(sshdrop, root string) bool {
 			p := open(h, sshdrop, []string{pdf})
 			defer p.close()
 			p.p.Write([]byte(hotV))
-			want := "SSH 키를 등록하세요"
+			want := "SSH 키가 등록되어 있지 않습니다"
 			if runtime.GOOS != "windows" { // the session's own connection is used, so no second login
 				want = "전송 완료"
 			}
@@ -502,6 +502,7 @@ func attachTests(sshdrop, root string) bool {
 			check("empty folder", p.wait(p.typed, "001-nothing "), p.typed())
 		},
 		func() { setupTest(root, sshdrop, check) },
+		func() { offerTest(root, sshdrop, big, check) },
 		func() { receiveTests(root, sshdrop, big, check) },
 		func() { // large transfers need a yes; settings apply to open windows
 			h := newHost(root, "ask")
@@ -580,6 +581,7 @@ func attachTests(sshdrop, root string) bool {
 	}
 	if only == "setup" {
 		setupTest(root, sshdrop, check)
+		offerTest(root, sshdrop, big, check)
 		return ok
 	}
 	var wg sync.WaitGroup
@@ -872,6 +874,96 @@ func setupTest(root, sshdrop string, check func(string, bool, any)) {
 	second := run("")
 	b2, _ := os.ReadFile(auth)
 	check("setup: second run asks nothing and changes nothing", strings.Contains(second, "already set up") && string(b2) == string(b), second)
+}
+
+// offerTest connects from Windows to servers that do not have the key yet.
+func offerTest(root, sshdrop, big string, check func(string, bool, any)) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	keys, err := os.MkdirTemp("", "sshdrop-test-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(keys)
+	key := filepath.Join(keys, "id_test")
+	exec.Command(os.Getenv("SystemRoot")+`\System32\OpenSSH\ssh-keygen.exe`, "-q", "-t", "ed25519", "-N", "", "-f", key).Run()
+	connect := func(h *host, conf, hosts string, strict string) *pane {
+		pn := &pane{h: h, up: make(chan struct{})}
+		h.mu.Lock()
+		h.panes["tester"] = pn
+		h.mu.Unlock()
+		argv := []string{sshdrop, "-F", "none", "-i", key, "-o", "IdentitiesOnly=yes", "-p", fmt.Sprint(h.l.Addr().(*net.TCPAddr).Port), "-o", "StrictHostKeyChecking=" + strict,
+			"-o", "UserKnownHostsFile=" + hosts, "-o", "GlobalKnownHostsFile=" + os.DevNull, "tester@127.0.0.1"}
+		envMu.Lock()
+		os.Setenv("SSHDROP_LANG", "ko")
+		os.Setenv("SSHDROP_TEST_OFFER", "1")
+		os.Setenv("SSHDROP_TEST_CONFIG", conf)
+		os.Setenv("SSHDROP_TEST_FILES", big)
+		os.Setenv("SSHDROP_TEST_TEXT", "")
+		p, err := ptyx.Start(argv, 160, 30)
+		os.Setenv("SSHDROP_TEST_OFFER", "")
+		envMu.Unlock()
+		if err != nil {
+			panic(err)
+		}
+		pn.p = p
+		go pn.read()
+		return pn
+	}
+	shell := func(p *pane) bool {
+		select {
+		case <-p.up:
+			time.Sleep(300 * time.Millisecond)
+			return true
+		case <-time.After(15 * time.Second):
+			return false
+		}
+	}
+	conf := func(n string) string {
+		d := filepath.Join(root, "offer-"+n)
+		os.MkdirAll(d, 0o700)
+		return filepath.Join(d, "config")
+	}
+
+	h := newHost(root, "offer-yes")
+	h.password = "not-a-real-password"
+	hosts := filepath.Join(keys, "known_hosts")
+	p := connect(h, conf("yes"), hosts, "ask") // a server never seen before
+	finger := p.wait(p.screen, "continue connecting")
+	p.p.Write([]byte("yes\r"))
+	asked := p.wait(p.screen, "[Y/n]")
+	p.p.Write([]byte("\r"))
+	p.wait(p.screen, "password:")
+	p.p.Write([]byte(h.password + "\r"))
+	up := shell(p)
+	once := strings.Count(p.screen(), "password:") == 1
+	p.p.Write([]byte(hotV))
+	sent := p.wait(p.typed, "001-영상.mp4 ")
+	check("first connection: fingerprint, question, one password, then files can be sent", finger && asked && up && once && sent, fmt.Sprint(finger, asked, up, once, sent, " ", p.screen()))
+	p.close()
+	q := connect(h, conf("yes"), hosts, "ask")
+	check("next connection: no question, no password", shell(q) && !strings.Contains(q.screen(), "[Y/n]") && !strings.Contains(q.screen(), "password:"), q.screen())
+	q.close()
+
+	h = newHost(root, "offer-no")
+	h.password = "not-a-real-password"
+	for i, want := range []bool{true, false} {
+		p := connect(h, conf("no"), os.DevNull, "no")
+		if want {
+			p.wait(p.screen, "[Y/n]")
+			p.p.Write([]byte("n\r"))
+		}
+		p.wait(p.screen, "password:")
+		p.p.Write([]byte(h.password + "\r"))
+		up := shell(p)
+		check(fmt.Sprintf("answer no, connection %d: connected, asked=%v", i+1, want), up && strings.Contains(p.screen(), "[Y/n]") == want, p.screen())
+		if want {
+			p.p.Write([]byte(hotV))
+			check("sending without a key says why", p.wait(p.screen, "SSH 키가 등록되어 있지 않습니다"), p.screen())
+		}
+		p.close()
+	}
 }
 
 // manyPanes: 3 servers with 10 panes each, 4 transfers per pane. Every path must

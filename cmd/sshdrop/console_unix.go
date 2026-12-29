@@ -75,3 +75,5 @@ var downloadDir = func() (string, error) {
 // The title has to do.
 var popup = func(string) {}
 var popupAsk = func(string, func(bool)) {}
+
+var openSetup = func([]string) {}

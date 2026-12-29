@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Filter picks the Ctrl+Alt hotkeys (v, i, x, d) out of the input stream and
+// Filter picks the Ctrl+Alt hotkeys (v, i, x, g, d) out of the input stream and
 // passes everything else through unchanged. The same key arrives in one of
 // three encodings, depending on the keyboard mode the remote app asked for.
 type Filter struct {
@@ -93,7 +93,7 @@ func (f *Filter) Feed(in []byte) (out []byte) {
 			f.pend = bytes.Clone(rest)
 			return
 		}
-		if key := map[byte]byte{0x16: 'v', 0x09: 'i', 0x18: 'x', 0x04: 'd'}[rest[1]]; key != 0 && !f.paste {
+		if key := map[byte]byte{0x16: 'v', 0x09: 'i', 0x18: 'x', 0x07: 'g', 0x04: 'd'}[rest[1]]; key != 0 && !f.paste {
 			if ins, ok := f.On(key, "legacy"); ok {
 				put(ins...)
 				i += 2
@@ -193,9 +193,9 @@ func num(s string) int {
 }
 
 // Key codes: the Latin letter, and the jamo on the same key of a Korean layout.
-var kittyKeys = map[int]byte{'v': 'v', 'ㅍ': 'v', 'i': 'i', 'ㅑ': 'i', 'x': 'x', 'ㅌ': 'x', 'd': 'd', 'ㅇ': 'd'}
-var vkKeys = map[int]byte{'V': 'v', 'I': 'i', 'X': 'x', 'D': 'd'}
-var scanKeys = map[int]byte{47: 'v', 23: 'i', 45: 'x', 32: 'd'} // when an IME hides the key
+var kittyKeys = map[int]byte{'v': 'v', 'ㅍ': 'v', 'i': 'i', 'ㅑ': 'i', 'x': 'x', 'ㅌ': 'x', 'g': 'g', 'ㅎ': 'g', 'd': 'd', 'ㅇ': 'd'}
+var vkKeys = map[int]byte{'V': 'v', 'I': 'i', 'X': 'x', 'G': 'g', 'D': 'd'}
+var scanKeys = map[int]byte{47: 'v', 23: 'i', 45: 'x', 34: 'g', 32: 'd'} // when an IME hides the key
 
 func hotkey(seq string) (key byte, enc string, press bool) {
 	body, final := seq[:len(seq)-1], seq[len(seq)-1]

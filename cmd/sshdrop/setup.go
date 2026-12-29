@@ -15,6 +15,12 @@ func setup(ssh string, args []string) int {
 	if dest == "" {
 		return fail("usage: sshdrop setup [ssh options] user@host")
 	}
+	if os.Getenv("SSHDROP_WAIT") != "" { // in a window of its own, which would close at once
+		defer func() {
+			fmt.Print(tr("\nEnter를 누르면 창이 닫힙니다.", "\nPress Enter to close this window."))
+			fmt.Scanln()
+		}()
+	}
 	tool := func(name string) string { return filepath.Join(filepath.Dir(ssh), name+filepath.Ext(ssh)) }
 	run := func(stdin, name string, a ...string) error { // interactive
 		c := exec.Command(name, a...)
@@ -25,9 +31,11 @@ func setup(ssh string, args []string) int {
 		return c.Run()
 	}
 	works := func() bool {
-		a := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "-o", "ControlPath=none"}, opts...)
-		out, _ := exec.Command(ssh, append(a, dest, "echo SSHDROP-OK")...).Output()
-		return strings.Contains(string(out), "SSHDROP-OK")
+		if checkKey(ssh, args) != keyWorks {
+			return false
+		}
+		remember(serverID(ssh, args), "key")
+		return true
 	}
 	say := func(ko, en string, a ...any) { fmt.Printf(tr(ko, en)+"\n", a...) }
 
@@ -81,7 +89,7 @@ func setup(ssh string, args []string) int {
 	if !works() {
 		return fail(tr("키를 등록했지만 비밀번호 없이 접속되지 않습니다. 서버가 키 로그인을 막고 있을 수 있습니다.", "the key was added, but logging in without a password still fails; the server may not allow keys"))
 	}
-	say("완료했습니다. 이제 접속하세요: sshdrop %s", "Done. Connect with: sshdrop %s", strings.Join(args, " "))
+	say("완료했습니다. 이제 파일을 보내고 받을 수 있습니다: sshdrop %s", "Done. You can send and receive files: sshdrop %s", strings.Join(args, " "))
 	return 0
 }
 

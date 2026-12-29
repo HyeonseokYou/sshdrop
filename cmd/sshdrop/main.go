@@ -1,6 +1,6 @@
 // sshdrop runs ssh in a pseudo terminal and adds one thing: files dropped
 // on the window, or on the clipboard when Ctrl+Alt+V is pressed, are sent to the
-// same server and their path is typed. Ctrl+Alt+D
+// same server and their path is typed. Ctrl+Alt+G
 // gets the file on the server whose path is on the clipboard.
 package main
 
@@ -41,6 +41,9 @@ func run() int {
 	}
 	if len(os.Args) > 2 && os.Args[1] == "setup" {
 		return setup(ssh, os.Args[2:])
+	}
+	if onWindows { // elsewhere transfers share the connection and need no key
+		offerSetup(ssh, os.Args[1:])
 	}
 	conn, cleanup := shareConnection(ssh, os.Args[1:])
 	defer cleanup()

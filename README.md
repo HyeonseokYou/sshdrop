@@ -12,7 +12,7 @@ sshdrop -p 2222 user@host
 |---|---|
 | Drop files or folders on the window | Send them and type their path |
 | `Ctrl+Alt+V` | Send the files, folders or image on the clipboard and type their path |
-| Copy a path on the server, then `Ctrl+Alt+D` | Get that file or folder |
+| Copy a path on the server, then `Ctrl+Alt+G` | Get that file or folder |
 | `Ctrl+Alt+I` | Type the path later, if you were typing while the upload ran |
 | `Ctrl+Alt+X` | Cancel a transfer |
 
@@ -54,6 +54,15 @@ On macOS, Option must send Esc for the shortcuts to work:
 
 ## Set up an SSH key, once per server
 
+On Windows, sshdrop asks when you connect to a server that does not have your key yet:
+
+```
+This server does not have your SSH key, so files cannot be sent or received.
+Add it now? You enter your password once. [Y/n]
+```
+
+Press Enter and type your password, and you are connected with everything working. After `n` you are not asked again for that server. You can also do it yourself at any time:
+
 ```
 sshdrop setup -p 2222 user@host
 ```
@@ -64,7 +73,7 @@ This puts your public key on the server, asking for your password once. On a Win
 
 ## Get files from the server
 
-When a tool on the server tells you where it saved something, select that path on the screen, copy it, and press `Ctrl+Alt+D`:
+When a tool on the server tells you where it saved something, select that path on the screen, copy it, and press `Ctrl+Alt+G` (get):
 
 ```
 Saved the report to /home/user/project/report.pdf
@@ -76,7 +85,7 @@ Short paths such as `docs/report.pdf` work on Linux servers: sshdrop looks in th
 
 On Windows a message box tells you why a file could not be received; elsewhere look at the tab title.
 
-On Ubuntu, GNOME may use `Ctrl+Alt+D` to show the desktop. Turn that off under Settings > Keyboard to use it here.
+`Ctrl+Alt+D` does the same, except on Ubuntu, which uses it to hide all windows.
 
 ## Where files you send go
 
@@ -92,7 +101,7 @@ Each upload gets its own folder on the server: `~/.sshdrop/inbox/r-<date>-<time>
 
 Nothing has to be installed on the server. Linux and macOS servers need `sh`, `tar`, `find` and `sha256sum` or `shasum`. Windows servers need OpenSSH Server, PowerShell and `tar`, which come with Windows 10 and later; there the folder is `%USERPROFILE%\.sshdrop\inbox`. An upload is checked against its SHA-256 before its path is typed, and a cut connection leaves no partial result.
 
-A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. It does not record what you type or see, or file names, and is cleared when it passes 1 MB.
+A small log, `sshdrop.log`, is kept in your temp folder. It records the server you connected to, key events and errors. To avoid asking twice, the servers that have your key are listed in a file `servers` next to the settings. The log does not record what you type or see, or file names, and is cleared when it passes 1 MB.
 
 ## Size limits and settings
 
@@ -102,6 +111,7 @@ There is no size limit in either direction. One transfer can hold up to 10,000 f
 sshdrop config                    show the settings
 sshdrop config ask-above 5GB      ask before sending more than this (default 2GB, 0 never asks)
 sshdrop config keep-days 30       how long sent files stay on the server (default 7, 0 for good)
+sshdrop config offer-setup no     do not ask to add a key when connecting
 ```
 
 Changes also apply to windows that are already open. The time is recorded with each upload, so another computer with another setting does not delete it early (from v0.5.0; older versions delete everything after 7 days).

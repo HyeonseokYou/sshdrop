@@ -233,24 +233,43 @@ func TestConfig(t *testing.T) {
 	if configCommand([]string{"ask-above", "5GB"}) != 0 || configCommand([]string{"keep-days", "30"}) != 0 {
 		t.Fatal("cannot change settings")
 	}
-	if c := loadConfig(); c != (config{5 << 30, 30}) {
+	if c := loadConfig(); c != (config{5 << 30, 30, true}) {
 		t.Errorf("after changing: %+v", c)
 	}
-	for _, bad := range [][]string{{"ask-above", "lots"}, {"ask-above", "-1GB"}, {"ask-above", "9999999999TB"}, {"keep-days", "-1"}, {"keep-days", "7; rm"}, {"colour", "red"}, {"ask-above"}} {
+	if configCommand([]string{"offer-setup", "no"}) != 0 || loadConfig().offerSetup || configCommand([]string{"offer-setup", "yes"}) != 0 {
+		t.Error("offer-setup cannot be changed")
+	}
+	if remember("u@h:22", "no"); known("u@h:22") != "no" || known("u@h:2222") != "" {
+		t.Error("answer not remembered")
+	}
+	if remember("u@h:22", "key"); known("u@h:22") != "key" {
+		t.Error("a later setup must count")
+	}
+	for _, bad := range [][]string{{"offer-setup", "maybe"}, {"ask-above", "lots"}, {"ask-above", "-1GB"}, {"ask-above", "9999999999TB"}, {"keep-days", "-1"}, {"keep-days", "7; rm"}, {"colour", "red"}, {"ask-above"}} {
 		if configCommand(bad) == 0 {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if c := loadConfig(); c != (config{5 << 30, 30}) {
+	if c := loadConfig(); c != (config{5 << 30, 30, true}) {
 		t.Errorf("a refused value changed something: %+v", c)
 	}
 	os.WriteFile(p, []byte("ask-above=nonsense\r\nkeep-days = 0\r\n"), 0o600)
-	if c := loadConfig(); c != (config{defaults.askAbove, 0}) {
+	if c := loadConfig(); c != (config{defaults.askAbove, 0, true}) {
 		t.Errorf("edited by hand: %+v", c)
 	}
 	for in, want := range map[string]int64{"0": 0, "500MB": 500 << 20, "1.5gb": 3 << 29, "2 G": 2 << 30, "2147483648B": 2 << 30} {
 		if got, err := parseSize(in); err != nil || got != want {
 			t.Errorf("%s: %d %v", in, got, err)
+		}
+	}
+}
+
+func TestReceiveKeys(t *testing.T) {
+	for in, want := range map[string]byte{"\x1b\x07": 'g', "\x1b[103;7u": 'g', "\x1b[12622;7u": 'g', "\x1b[71;34;7;1;10;1_": 'g', "\x1b\x04": 'd', "\x1b[100;7u": 'd'} {
+		var got byte
+		f := Filter{On: func(k byte, _ string) ([]byte, bool) { got = k; return nil, true }}
+		if out := f.Feed([]byte(in)); got != want || len(out) != 0 {
+			t.Errorf("%q: %c %q", in, got, out)
 		}
 	}
 }
